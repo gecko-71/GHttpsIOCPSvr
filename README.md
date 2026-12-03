@@ -1,8 +1,8 @@
 # GHttpsServerIOCP - A Multi-Protocol HTTP, HTTPS, WebSocket, HTTP/3 & WebTransport Server in Delphi
 
-This server is built in Delphi using asynchronous and multithreaded architecture. The server utilizes Windows I/O Completion Ports (IOCP), the native Windows TLS/SSL stack (SChannel) alongside an optional OpenSSL 3.x (`tpOpenSSL`) engine, Microsoft MsQuic, and RFC 6455 WebSockets, ensuring high throughput, minimal latency, and robust enterprise security.
+This server is built in Delphi using asynchronous and multithreaded architecture, with full cross-platform compilation support for **Linux x86_64** via **Free Pascal Compiler (FPC 3.3.1, `-Mdelphi`)**. On Windows, the server utilizes I/O Completion Ports (IOCP) and the native Windows TLS/SSL stack (SChannel) alongside an optional OpenSSL 3.x (`tpOpenSSL`) engine; on Linux, it runs natively on `epoll` and `io_uring` I/O backends with OpenSSL 3.x (`libssl.so.3` / `libcrypto.so.3`), `libmsquic.so.2`, `libls-qpack.so`, and RFC 6455 WebSockets, ensuring high throughput, minimal latency, and robust enterprise security.
 
-It serves as a high-performance foundation for REST APIs, real-time WebSocket communication, next-generation HTTP/3 services, and ultra-low-latency WebTransport applications.
+It serves as a high-performance foundation for REST APIs, real-time WebSocket communication, next-generation HTTP/3 services, and ultra-low-latency WebTransport applications across both Windows and Linux (including WSL2 and Docker environments).
 
 ---
 
@@ -43,6 +43,7 @@ It serves as a high-performance foundation for REST APIs, real-time WebSocket co
 
 ## Requirements & Dependencies
 
+### Windows (Win64 / Delphi)
 *   **Architecture:** 64-bit only (Win64).
 *   **Delphi:** Version 10.4 Sydney, 11 Alexandria, 12 Athens (or newer) - 64-bit Windows compiler.
 *   **Operating System:** 64-bit Windows 10 / 11, Windows Server 2019 / 2022.
@@ -52,11 +53,22 @@ It serves as a high-performance foundation for REST APIs, real-time WebSocket co
     *   `ls-qpack.dll` (LiteSpeed QPACK x64 header compression — for HTTP/3 & WebTransport).
     *   `libcrypto-3-x64.dll` & `libssl-3-x64.dll` (OpenSSL 3.5 x64 — optional, dynamically loaded when `TlsProvider = tpOpenSSL`, `-tls:tpOpenSSL`, or `GHTTPS_TLS_PROVIDER=tpOpenSSL` is selected).
 
+### Linux (x86_64 / Free Pascal Compiler)
+*   **Architecture:** 64-bit (`x86_64-linux`).
+*   **Compiler:** Free Pascal Compiler (`fpc`) **3.3.1** in Delphi mode (`-Mdelphi`).
+*   **Operating System:** Linux `x86_64` (tested on Ubuntu 24.04 LTS, WSL2, and Docker).
+*   **Native Shared Libraries (Self-Compiled via `LIB/build_libs_linux.sh` or provisioned via `LINUX/1_build_lib.ps1`):**
+    *   `libssl.so.3` & `libcrypto.so.3` (OpenSSL 3.x — required for HTTPS `tpOpenSSL` and `GTermBox` cryptography).
+    *   `libmsquic.so.2` (Microsoft MsQuic built with OpenSSL TLS — for HTTP/3 & WebTransport).
+    *   `libls-qpack.so` (LiteSpeed QPACK header compression — for HTTP/3 & WebTransport).
+    *   `liburing.so.2` & `liburing-ffi.so` (`liburing-dev` — for the `io_uring` I/O backend; falls back automatically to `epoll` when unavailable).
+*   **Build & Certificate Tooling:** `gcc` / `g++`, `cmake`, `ninja-build`, `make`, `pkg-config`, `git`, and `openssl` CLI (used by `./gen_quic_cert.sh`, `./gen_w3c_wt_cert.sh`, `./gen_mtls_test_certs.sh`, and `./gen_quic_cert_mcp.sh`).
+
 ---
 
 ### Required Library Directories in Project Root
 
-The Delphi projects (`.dproj`) and compilation search paths (`<DCC_UnitSearchPath>`) require the following library directories to be present directly in the project root:
+The Windows Delphi projects (`.dproj`) and compilation search paths (`<DCC_UnitSearchPath>`) use the following library directories in the project root (on Linux FPC builds, built-in `GLogger` and FPC native/`cmem` memory management are used without requiring `FastMM5` or `QuickLogger`):
 
 *   **`[QuickLib]`** ([github.com/exilon/QuickLib](https://github.com/exilon/QuickLib)) — Core utilities, threading helpers, collections, and base types.
 *   **`[QuickLogger]`** ([github.com/exilon/QuickLogger](https://github.com/exilon/QuickLogger)) — High-performance asynchronous structured logging framework.
@@ -218,8 +230,27 @@ Self-compiled 64-bit OpenSSL 3.5 shared libraries used when `tpOpenSSL` is selec
     *   Via CLI switch (supported across all servers, demos, and tools in the repository): `-tls:tpOpenSSL` (or `--tls tpOpenSSL` / `--tpOpenSSL`), optionally paired with `--cert <path>` and `--key <path>`.
     *   Via environment variable: `set GHTTPS_TLS_PROVIDER=tpOpenSSL` (PowerShell: `$env:GHTTPS_TLS_PROVIDER="tpOpenSSL"`), and optionally `GHTTPS_TLS_CERT_FILE` / `GHTTPS_TLS_KEY_FILE`.
 
+### 4. Linux Shared Libraries (`libmsquic.so.2`, `libls-qpack.so`, `liburing.so.2` & OpenSSL 3.x)
+On Linux (`x86_64`), all TLS, HTTP/3, WebTransport, and `io_uring` dependencies use native ELF shared objects (`.so`). Always active TLS provider on Linux is `tpOpenSSL`.
+
+*   **Building All 4 Libraries from Source into `LIB/` (`LIB/build_libs_linux.sh`):**  
+    *Requirements:* `gcc` / `g++`, `cmake`, `ninja-build`, `make`, `pkg-config`, `git`, `curl`, `ca-certificates`.
+    ```bash
+    cd LIB
+    chmod +x build_libs_linux.sh
+    ./build_libs_linux.sh all
+    ```
+    *Output binaries in `LIB/`:* `libls-qpack.so`, `liburing.so` / `liburing.so.2`, `libmsquic.so` / `libmsquic.so.2`, `libssl.so.3`, `libcrypto.so.3`.
+*   **Automated WSL2 Provisioning (`LINUX/1_build_lib.ps1`):**  
+    Installs system OpenSSL 3 (`libssl3`, `libssl-dev`), `liburing` (`liburing-dev`, `liburing2`), and Microsoft `libmsquic` via `apt-get` + `ldconfig`, and compiles `libls-qpack.so` from source into `/home/ghttps/work/libs/`:
+    ```powershell
+    .\LINUX\1_build_lib.ps1
+    .\LINUX\1_build_lib.ps1 -VerifyOnly
+    ```
+
 ### Deployment Requirement
-`msquic.dll` (for `tpSchannel`) and `ls-qpack.dll` must be present in the same directory as the compiled server binary (e.g. `Win64\Debug\` or `Win64\Release\`). When using `tpOpenSSL`, also place the self-compiled `msquicSSL.dll`, `libcrypto-3-x64.dll`, and `libssl-3-x64.dll` in the executable directory and provide `certs\server.crt` + `certs\server.key` (or pass explicit `--cert` / `--key` paths).
+*   **Windows:** `msquic.dll` (for `tpSchannel`) and `ls-qpack.dll` must be present in the same directory as the compiled server binary (e.g. `Win64\Debug\` or `Win64\Release\`). When using `tpOpenSSL`, also place the self-compiled `msquicSSL.dll`, `libcrypto-3-x64.dll`, and `libssl-3-x64.dll` in the executable directory and provide `certs\server.crt` + `certs\server.key` (or pass explicit `--cert` / `--key` paths).
+*   **Linux (`x86_64`):** Place `libmsquic.so.2`, `libls-qpack.so`, `libssl.so.3`, `libcrypto.so.3`, and `liburing.so.2` / `liburing-ffi.so` alongside the ELF binary (automatically copied by `LINUX/3_build_project.sh` and `build_*.sh` from `LIB/`, or available via `LD_LIBRARY_PATH` / system `ldconfig`), and ensure PEM certificates exist in `certs/server.crt` and `certs/server.key` with private key permissions `chmod 0600`.
 
 ---
 
@@ -235,13 +266,17 @@ Browser WebTransport implementations (Google Chrome, Microsoft Edge) strictly en
 *   **Validity Period**: **Maximum 14 days** (2 weeks).
 *   **Hash**: SHA-256 fingerprint verified by the client via `/api/certificate-hash`.
 
-To generate a W3C-compliant certificate (and export `certs\server.crt` / `server.key` for `tpOpenSSL` across all build directories):
+To generate a W3C-compliant certificate (and export `certs/server.crt` + `certs/server.key` for `tpOpenSSL` across all build directories):
 ```powershell
-# For Windows SChannel (Run PowerShell as Administrator)
+# Windows SChannel (Run PowerShell as Administrator)
 .\gen_w3c_wt_cert.ps1
 
-# For OpenSSL file-only mode (exports server.crt / server.key to certs\ directories)
+# Windows OpenSSL file-only mode (exports server.crt / server.key to certs\ directories)
 .\gen_w3c_wt_cert.ps1 -ServerIp 127.0.0.1 -TlsProvider tpOpenSSL
+```
+```bash
+# Linux / WSL2 / Docker (OpenSSL ECDSA P-256, 14 days, chmod 0600 on private keys)
+./gen_w3c_wt_cert.sh
 ```
 *(Enables WebTransport connections in standard Chrome/Edge without any developer flags).*
 
@@ -252,30 +287,44 @@ For standard HTTPS (TLS 1.3/1.2 via Windows SChannel or `tpOpenSSL`) and HTTP/3 
 
 To generate and export the QUIC/HTTPS certificate:
 ```powershell
-# Run PowerShell as Administrator (add -TlsProvider tpOpenSSL to populate test_certs\ and certs\)
+# Windows (Run PowerShell as Administrator; add -TlsProvider tpOpenSSL to populate test_certs\ and certs\)
 .\gen_quic_cert.ps1
 ```
-*(For GMcpSvr MCP server instance, use `.\gen_quic_cert_mcp.ps1`).*
+```bash
+# Linux / WSL2 / Docker (OpenSSL ECDSA P-256, distributes to certs/ and all build output directories)
+./gen_quic_cert.sh
+```
+*(For GMcpSvr MCP server instance, use `.\gen_quic_cert_mcp.ps1` on Windows or `./gen_quic_cert_mcp.sh` on Linux).*
 
 *   **Certificate Storage & Key Security:**
     *   **Windows Certificate Store (`tpSchannel`):** The certificate is installed into `Cert:\LocalMachine\GHttpsIOCPSvr`.
-    *   **PEM Files (`tpOpenSSL`):** `server.crt` and `server.key` are exported to `certs\` directories alongside the compiled `.exe` files; `tpOpenSSL` reads only these PEM files.
-    *   **Private Key Permissions (CNG):** Both scripts remove `Everyone` (`S-1-1-0`) and configure restricted `Read` ACLs on the CNG private key file in `%ProgramData%\Microsoft\Crypto\Keys\` exclusively for `SYSTEM` (`S-1-5-18`), `Administrators` (`S-1-5-32-544`), and the installing user.
+    *   **PEM Files (`tpOpenSSL`):** `server.crt` and `server.key` are exported to `certs/` directories alongside the compiled binaries; `tpOpenSSL` reads only these PEM files.
+    *   **Private Key Permissions (CNG on Windows / POSIX `0600` on Linux):** On Windows, both scripts remove `Everyone` (`S-1-1-0`) and configure restricted `Read` ACLs on the CNG private key file in `%ProgramData%\Microsoft\Crypto\Keys\` exclusively for `SYSTEM` (`S-1-5-18`), `Administrators` (`S-1-5-32-544`), and the installing user. On Linux, all `.sh` scripts enforce `chmod 0600` on `*.key` files (verified at startup by `fpStat`).
 
 #### Option C: Mutual TLS (mTLS) Test Certificates
-To generate test CA, server, and client certificates for mTLS verification in `test_certs\`:
+To generate test CA, server, and client certificates for mTLS verification in `test_certs/`:
 ```powershell
+# Windows
 .\gen_mtls_test_certs.ps1
+```
+```bash
+# Linux / WSL2 / Docker
+./gen_mtls_test_certs.sh
 ```
 
 #### Remove / Clean Certificates:
-To remove generated test certificates from Windows Certificate Stores (and optionally clean `certs\` PEM files for `tpOpenSSL`):
+To remove generated test certificates from Windows Certificate Stores and/or clean `certs/` and `test_certs/` PEM/CER files:
 ```powershell
 # Windows Certificate Stores (Run PowerShell as Administrator)
 .\remove_certs.ps1
 
 # Also remove exported PEM/CER files in certs\ directories
 .\remove_certs.ps1 -TlsProvider tpOpenSSL -CleanPemFiles
+```
+```bash
+# Linux / WSL2 / Docker (add --verify-only to check without deleting)
+./remove_certs.sh
+./remove_certs.sh --verify-only
 ```
 *(Note: In `-mode:http`, no certificates are needed).*
 
@@ -311,6 +360,16 @@ GHttpsIOCPSvrWebTransport.exe -mode:dual -nolog
 # Use self-compiled OpenSSL 3.x engine (tpOpenSSL) instead of default SChannel (tpSchannel)
 GHttpsIOCPSvrWebTransport.exe -mode:dual -tls:tpOpenSSL
 
+# Bind all listeners (or individual HTTP/HTTPS/HTTP3 listeners) to specific IPv4 addresses
+GHttpsIOCPSvrWebTransport.exe -mode:dual -bind:127.0.0.1
+GHttpsIOCPSvrWebTransport.exe -mode:dual -httpbind:127.0.0.1 -httpsbind:192.168.1.10 -http3bind:192.168.1.10
+
+# Run as a background daemon without interactive console input
+GHttpsIOCPSvrWebTransport.exe -mode:dual -daemon
+
+# Override Windows Certificate Store name or TLS certificate Subject name
+GHttpsIOCPSvrWebTransport.exe -mode:dual -certstore:GHttpsIOCPSvr -subject:localhost
+
 # View CLI Help
 GHttpsIOCPSvrWebTransport.exe -help
 ```
@@ -326,12 +385,22 @@ program MyServerApp;
 {$APPTYPE CONSOLE}
 
 uses
+  {$IFDEF FPC}
+  cmem,
+  cthreads,
+  cwstring,
+  SysUtils,
+  {$ELSE}
+  {$IFDEF DEBUG}
   FASTMM5,
-  Quick.Logger,
+  {$ENDIF}
   System.SysUtils,
-  GHttpsServerIOCP in 'src\GHttpsServerIOCP.pas',
-  GRequest in 'src\GRequest.pas',
-  GResponse in 'src\GResponse.pas';
+  {$ENDIF}
+  System.JSON,
+  GLogger in 'src/GLogger.pas',
+  GHttpsServerIOCP in 'src/GHttpsServerIOCP.pas',
+  GRequest in 'src/GRequest.pas',
+  GResponse in 'src/GResponse.pas';
 
 var
   Server: TGHttpsServerIOCP;

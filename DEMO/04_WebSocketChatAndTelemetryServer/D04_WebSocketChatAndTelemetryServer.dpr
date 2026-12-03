@@ -24,22 +24,45 @@ program D04_WebSocketChatAndTelemetryServer;
   SOFTWARE.
 }
 
-{$APPTYPE CONSOLE}
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
 
-{$R *.res}
+{$IFDEF MSWINDOWS}
+{$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$IFNDEF FPC}
+  {$R *.res}
+{$ENDIF}
 
 uses
+  {$IFDEF FPC}
+  {$IFNDEF FPC_HEAPTRC}
+    cmem,
+  {$ENDIF}
+    cthreads,
+    cwstring,
+  {$ENDIF}
   {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
   FASTMM5,
   {$IFEND}
   GLogger,
+  {$IFDEF FPC}
+  SysUtils,
+  Classes,
+  StrUtils,
+  Math,
+  DateUtils,
+  {$ELSE}
   System.SysUtils,
   System.Classes,
   System.StrUtils,
-  System.IOUtils,
-  System.JSON,
   System.Math,
   System.DateUtils,
+  {$ENDIF}
+  System.IOUtils,
+  System.JSON,
   GWebSocket in '..\..\src\GWebSocket.pas',
   GHttpsServerIOCP in '..\..\src\GHttpsServerIOCP.pas',
   GJWTManager in '..\..\src\GJWTManager.pas',
@@ -47,7 +70,10 @@ uses
   GRequestBody in '..\..\src\GRequestBody.pas',
   GResponse in '..\..\src\GResponse.pas',
   OverlappedExPool in '..\..\src\OverlappedExPool.pas',
-  WinApiAdditions in '..\..\src\WinApiAdditions.pas';
+  {$IFDEF MSWINDOWS}
+  WinApiAdditions in '..\..\src\WinApiAdditions.pas',
+  {$ENDIF}
+  GPlatformCompat in '..\..\src\GPlatformCompat.pas';
 
 var
   SERVER_HOST: string = '';
@@ -361,17 +387,20 @@ begin
     '</html>';
 end;
 
+var
+  Server: TGHttpsServerIOCP;
+  TelemetryThread: TTelemetryThread;
 begin
   SERVER_HOST := GetPrimaryIPv4Address;
   ConfigureFastMM;
   try
-    GLog.InitDefault('.\Log\Logger.log', True, True, True, 50, False, 10);
+    GLog.InitDefault(GPathCombine(GExtractFilePath(GParamStr(0)), 'Log', 'D04_WebSocketChatAndTelemetryServer.log'), True, True, True, 50, False, 10);
 
     Logger.Info('=====================================================');
     Logger.Info('  DEMO 04: WebSocket Chat & Telemetry Server (IOCP)');
     Logger.Info('=====================================================');
     
-    var Server := TGHttpsServerIOCP.Create(SERVER_PORT, SERVER_HOST, CertStoreName, 'Abcd1234Efgh5678Ijkl9012Mnop3456Qrst7890Uvwx1234Yz!', 2000, 1000000);
+    Server := TGHttpsServerIOCP.Create(SERVER_PORT, SERVER_HOST, CertStoreName, 'Abcd1234Efgh5678Ijkl9012Mnop3456Qrst7890Uvwx1234Yz!', 2000, 1000000);
     try
       Server.SetSSLShutdownOptions(True, 200);
 
@@ -382,7 +411,19 @@ begin
           JsonObj: TJSONObject;
           MsgType: string;
         begin
+{$IFDEF FPC}
+          JsonVal := nil;
+          if (Length(Trim(MessageText)) > 0) and (Trim(MessageText)[1] = '{') then
+          begin
+            try
+              JsonVal := TJSONObject.ParseJSONValue(MessageText);
+            except
+              JsonVal := nil;
+            end;
+          end;
+{$ELSE}
           JsonVal := TJSONObject.ParseJSONValue(MessageText);
+{$ENDIF}
           if Assigned(JsonVal) then
           begin
             try
@@ -415,9 +456,9 @@ begin
       begin
         Writeln;
         Writeln;
-        Logger.Info(Format('SERVER STARTED: https://%s:%d/ (Host: %s, Port: %d)', [SERVER_HOST, SERVER_PORT, SERVER_HOST, SERVER_PORT]));
+        Logger.Info(GFormat('SERVER STARTED: https://%s:%d/ (Host: %s, Port: %d)', [SERVER_HOST, SERVER_PORT, SERVER_HOST, SERVER_PORT]));
         
-        var TelemetryThread := TTelemetryThread.Create(Server);
+        TelemetryThread := TTelemetryThread.Create(Server);
         try
           Logger.Info('Press [ENTER] to stop the demo server...');
           Readln;
@@ -432,9 +473,9 @@ begin
       else
       begin
         Writeln;
-        Writeln(Format('CRITICAL ERROR: Failed to start server on https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
+        Writeln(GFormat('CRITICAL ERROR: Failed to start server on https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
         Writeln;
-        Logger.Error(Format('Failed to start HTTPS IOCP server on host %s port %d.', [SERVER_HOST, SERVER_PORT]));
+        Logger.Error(GFormat('Failed to start HTTPS IOCP server on host %s port %d.', [SERVER_HOST, SERVER_PORT]));
       end;
     finally
       Server.Free;
@@ -443,7 +484,7 @@ begin
     Logger.Info('Server stopped successfully.');
   except
     on E: Exception do
-      Logger.Error('Critical server error: ' + E.ClassName + ': ' + E.Message);
+      Logger.Error('Critical server error: ' + string(E.ClassName) + ': ' + string(E.Message));
   end;
 end.
 

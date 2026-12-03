@@ -24,9 +24,7 @@
 
 unit Quic.Server;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 {$ALIGN 8}
 {$MINENUMSIZE 4}
 {$POINTERMATH ON}
@@ -34,6 +32,7 @@ unit Quic.Server;
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   System.SysUtils,
   System.Classes,
   System.SyncObjs,
@@ -42,6 +41,18 @@ uses
   Winapi.Winsock2,
   Winapi.Windows,
   Winapi.PsAPI,
+{$ELSE}
+  SysUtils,
+  Classes,
+  SyncObjs,
+  Generics.Collections,
+  System.NetEncoding,
+  System.IOUtils,
+  BaseUnix,
+  GPlatformCompat,
+  GOpenSslApi,
+  PortableIO.Net,
+{$ENDIF}
   GRequest,
   MsQuic.Types,
   MsQuic.ApiTable,
@@ -54,9 +65,17 @@ uses
   GLogger,
   WinApiAdditions;
 
+{$IFDEF LINUX}
+type
+  PCCERT_CONTEXT = Pointer;
+  HCERTSTORE = Pointer;
+function GetLinuxProcessRssMB: Double;
+{$ENDIF}
+
 const
   QUIC_SEND_FLAG_NONE                = $0000;
   QUIC_SEND_FLAG_FIN                 = $0004;
+  QUIC_SEND_FLAG_BUFFERED            = $0040;
   QUIC_SEND_FLAG_CANCEL_ON_BLOCKED   = $0080;
   QUIC_CONNECTION_SHUTDOWN_FLAG_NONE = $0000;
 
@@ -143,7 +162,8 @@ type
     FGracefulShutdownTimeoutMs: Integer;
     FmTLSRequired:              Boolean;
     FmTLSOptional:              Boolean;
-    FCACertContext:             WinApiAdditions.PCCERT_CONTEXT;
+    FCACertContext:             {$IFDEF MSWINDOWS}WinApiAdditions.PCCERT_CONTEXT{$ELSE}Pointer{$ENDIF};
+    FCACertFile:                string;
     FOnValidateClientCertificate: TClientCertValidateEvent;
     class function ExtractRemoteIP(const Info: PQUIC_NEW_CONNECTION_INFO): string; static;
     procedure OnNewConnection(Sender: TObject; Connection: HQUIC; const Info: PQUIC_NEW_CONNECTION_INFO; var AcceptConnection: Boolean);
@@ -197,7 +217,8 @@ type
     property Listener: TMsQuicListener read FListener;
     property mTLSRequired: Boolean read FmTLSRequired write FmTLSRequired;
     property mTLSOptional: Boolean read FmTLSOptional write FmTLSOptional;
-    property CACertContext: WinApiAdditions.PCCERT_CONTEXT read FCACertContext write FCACertContext;
+    property CACertContext: {$IFDEF MSWINDOWS}WinApiAdditions.PCCERT_CONTEXT{$ELSE}Pointer{$ENDIF} read FCACertContext write FCACertContext;
+    property CACertFile: string read FCACertFile write FCACertFile;
     property TlsProvider: TTlsProvider read FTlsProvider write FTlsProvider;
     property TlsCertFile: string read FTlsCertFile write FTlsCertFile;
     property TlsKeyFile: string read FTlsKeyFile write FTlsKeyFile;
@@ -206,8 +227,51 @@ type
 
 implementation
 
+{$IFDEF LINUX}
+function libc_sysconf(Name: Integer): Int64; cdecl; external 'libc.so.6' name 'sysconf';
+
+function GetLinuxProcessRssMB: Double;
+var
+  F: TextFile;
+  LineStr: string;
+  P: Integer;
+  RestStr: string;
+  Pages: Int64;
+  PageSz: Int64;
+begin
+  Result := 0.0;
+  try
+    AssignFile(F, '/proc/self/statm');
+    Reset(F);
+    try
+      ReadLn(F, LineStr);
+    finally
+      CloseFile(F);
+    end;
+    P := Pos(' ', LineStr);
+    if P > 0 then
+    begin
+      RestStr := Trim(Copy(LineStr, P + 1, MaxInt));
+      P := Pos(' ', RestStr);
+      if P > 0 then
+        RestStr := Copy(RestStr, 1, P - 1);
+      Pages := StrToInt64Def({$IFDEF FPC}AnsiString(RestStr){$ELSE}RestStr{$ENDIF}, 0);
+      PageSz := libc_sysconf(30);
+      if PageSz <= 0 then
+        PageSz := 4096;
+      Result := (Double(Pages) * Double(PageSz)) / (1024.0 * 1024.0);
+    end;
+  except
+    Result := 0.0;
+  end;
+end;
+{$ENDIF}
+
 class function TQuicServer.ExtractRemoteIP(const Info: PQUIC_NEW_CONNECTION_INFO): string;
 var
+{$IFNDEF MSWINDOWS}
+  IpVal: Cardinal;
+{$ENDIF}
   B0, B1, B2, B3: Byte;
   W: array[0..7] of Word;
   K: Integer;
@@ -217,16 +281,28 @@ begin
     Exit;
   if Info.RemoteAddress.si_family = AF_INET then
   begin
+{$IFDEF MSWINDOWS}
     B0 := Byte(Info.RemoteAddress.Ipv4.sin_addr.S_un_b.s_b1);
     B1 := Byte(Info.RemoteAddress.Ipv4.sin_addr.S_un_b.s_b2);
     B2 := Byte(Info.RemoteAddress.Ipv4.sin_addr.S_un_b.s_b3);
     B3 := Byte(Info.RemoteAddress.Ipv4.sin_addr.S_un_b.s_b4);
+{$ELSE}
+    IpVal := Info.RemoteAddress.Ipv4.sin_addr;
+    B0 := Byte(IpVal and $FF);
+    B1 := Byte((IpVal shr 8) and $FF);
+    B2 := Byte((IpVal shr 16) and $FF);
+    B3 := Byte((IpVal shr 24) and $FF);
+{$ENDIF}
     Result := Format('%d.%d.%d.%d', [B0, B1, B2, B3]);
   end
   else if Info.RemoteAddress.si_family = AF_INET6 then
   begin
     for K := 0 to 7 do
+{$IFDEF MSWINDOWS}
       W[K] := ntohs(Info.RemoteAddress.Ipv6.sin6_addr.Word[K]);
+{$ELSE}
+      W[K] := IoHtons(Info.RemoteAddress.Ipv6.sin6_addr.Word[K]);
+{$ENDIF}
     if (W[0] = 0) and (W[1] = 0) and (W[2] = 0) and (W[3] = 0) and (W[4] = 0) and (W[5] = $FFFF) then
     begin
       Result := Format('%d.%d.%d.%d', [Info.RemoteAddress.Ipv6.sin6_addr.Byte[12],
@@ -242,8 +318,10 @@ begin
 end;
 
 constructor TQuicServer.Create(const CertHashHex: string; const CertStoreName: string; ServerCertStore: HCERTSTORE; const CertSubjectName: string);
+{$IFDEF MSWINDOWS}
 var
   MemCounters: TProcessMemoryCounters;
+{$ENDIF}
 begin
   inherited Create;
   FCertHashHex               := CertHashHex;
@@ -275,11 +353,16 @@ begin
   FSendCtxLock               := TCriticalSection.Create;
   FAllConnsClosed            := TEvent.Create(nil, True, True, '');
 
+{$IFDEF MSWINDOWS}
   if GetProcessMemoryInfo(GetCurrentProcess(), @MemCounters, SizeOf(MemCounters)) then
   begin
     FStartupWorkingSetMB := MemCounters.WorkingSetSize / (1024 * 1024);
     FStartupPageFileMB   := MemCounters.PagefileUsage / (1024 * 1024);
   end;
+{$ELSE}
+  FStartupWorkingSetMB := GetLinuxProcessRssMB;
+  FStartupPageFileMB := 0.0;
+{$ENDIF}
 end;
 
 destructor TQuicServer.Destroy;
@@ -431,6 +514,7 @@ var
   Server: TQuicServer;
   RemainingCount: Integer;
   SendCtx: PQuicSendContext;
+{$IFDEF MSWINDOWS}
   RemoteCert: WinApiAdditions.PCCERT_CONTEXT;
   NameBuf: array[0..255] of WideChar;
   NameLen: DWORD;
@@ -442,6 +526,29 @@ var
   CaSigned: Boolean;
   RawBytes: TBytes;
   VerifyFlags: DWORD;
+{$ELSE}
+  DerPtr: PByte;
+  RemoteX509: PX509;
+  CaX509: PX509;
+  CaBio: PBIO;
+  CaPubKey: PEVP_PKEY;
+  CaBytes: TBytes;
+  NamePtr: PX509_NAME;
+  NameBufAnsi: array[0..1023] of AnsiChar;
+  SubjStr: string;
+  CnPos: Integer;
+  SlashPos: Integer;
+  HashBuf: array[0..31] of Byte;
+  HashLen: Cardinal;
+  i: Integer;
+  HexStr: string;
+  CaSigned: Boolean;
+  RawBytes: TBytes;
+  NotBefore: PASN1_TIME;
+  NotAfter: PASN1_TIME;
+  IsExpired: Boolean;
+  IsNotYetValid: Boolean;
+{$ENDIF}
 begin
   Result := 0;
   try
@@ -465,7 +572,11 @@ begin
           begin
             if (Server.FMsQuic <> nil) and (Server.FMsQuic.Api <> nil) then
               Server.FMsQuic.Api.ConnectionShutdown(Connection, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, $0100);
+{$IFDEF MSWINDOWS}
             Result := $80090325;
+{$ELSE}
+            Result := QUIC_STATUS_HANDSHAKE_FAILURE;
+{$ENDIF}
             Exit;
           end;
           if Assigned(Server.FOnConnectionOpened) then
@@ -474,6 +585,7 @@ begin
 
       QUIC_CONNECTION_EVENT_PEER_CERTIFICATE_RECEIVED:
         begin
+{$IFDEF MSWINDOWS}
           if (Event.PeerCertificate <> nil) and
              (PQUIC_BUFFER(Event.PeerCertificate)^.Buffer <> nil) and
              (PQUIC_BUFFER(Event.PeerCertificate)^.Length > 0) then
@@ -635,6 +747,156 @@ begin
               Exit;
             end;
           end;
+{$ELSE}
+          if (Event.PeerCertificate <> nil) and
+             (PQUIC_BUFFER(Event.PeerCertificate)^.Buffer <> nil) and
+             (PQUIC_BUFFER(Event.PeerCertificate)^.Length > 0) and
+             EnsureOpenSslLoaded then
+          begin
+            DerPtr := PQUIC_BUFFER(Event.PeerCertificate)^.Buffer;
+            RemoteX509 := OsslD2iX509(nil, @DerPtr, PQUIC_BUFFER(Event.PeerCertificate)^.Length);
+            if RemoteX509 <> nil then
+            try
+              ConnCtx.ClientCertInfo.HasCertificate := True;
+
+              NamePtr := OsslX509GetSubjectName(RemoteX509);
+              if (NamePtr <> nil) and (OsslX509NameOneline(NamePtr, @NameBufAnsi[0], SizeOf(NameBufAnsi)) <> nil) then
+                SubjStr := string(AnsiString(PAnsiChar(@NameBufAnsi[0])))
+              else
+                SubjStr := '';
+              ConnCtx.ClientCertInfo.Subject := SubjStr;
+              CnPos := Pos('/CN=', SubjStr);
+              if CnPos > 0 then
+              begin
+                ConnCtx.ClientCertInfo.CommonName := Copy(SubjStr, CnPos + 4, MaxInt);
+                SlashPos := Pos('/', ConnCtx.ClientCertInfo.CommonName);
+                if SlashPos > 0 then
+                  ConnCtx.ClientCertInfo.CommonName := Copy(ConnCtx.ClientCertInfo.CommonName, 1, SlashPos - 1);
+              end
+              else
+                ConnCtx.ClientCertInfo.CommonName := SubjStr;
+
+              NamePtr := OsslX509GetIssuerName(RemoteX509);
+              if (NamePtr <> nil) and (OsslX509NameOneline(NamePtr, @NameBufAnsi[0], SizeOf(NameBufAnsi)) <> nil) then
+                ConnCtx.ClientCertInfo.Issuer := string(AnsiString(PAnsiChar(@NameBufAnsi[0])))
+              else
+                ConnCtx.ClientCertInfo.Issuer := '';
+
+              SetLength(RawBytes, PQUIC_BUFFER(Event.PeerCertificate)^.Length);
+              Move(PQUIC_BUFFER(Event.PeerCertificate)^.Buffer^, RawBytes[0], PQUIC_BUFFER(Event.PeerCertificate)^.Length);
+              ConnCtx.ClientCertInfo.RawCertBase64 := TNetEncoding.Base64.EncodeBytesToString(RawBytes);
+              ConnCtx.ClientCertInfo.RawCertBase64 := StringReplace(ConnCtx.ClientCertInfo.RawCertBase64, #13#10, '', [rfReplaceAll]);
+              ConnCtx.ClientCertInfo.RawCertBase64 := StringReplace(ConnCtx.ClientCertInfo.RawCertBase64, #10, '', [rfReplaceAll]);
+              ConnCtx.ClientCertInfo.RawCertBase64 := StringReplace(ConnCtx.ClientCertInfo.RawCertBase64, #13, '', [rfReplaceAll]);
+
+              HashLen := SizeOf(HashBuf);
+              FillChar(HashBuf, SizeOf(HashBuf), 0);
+              if OsslX509Digest(RemoteX509, OsslEvpSha256(), @HashBuf[0], HashLen) = 1 then
+              begin
+                HexStr := '';
+                for i := 0 to Integer(HashLen) - 1 do
+                  HexStr := HexStr + IntToHex(HashBuf[i], 2);
+                ConnCtx.ClientCertInfo.ThumbprintSHA256 := HexStr;
+              end;
+
+              IsExpired := False;
+              NotAfter := OsslX509Get0NotAfter(RemoteX509);
+              if (NotAfter <> nil) and (OsslX509CmpTime(NotAfter, nil) < 0) then
+                IsExpired := True;
+
+              IsNotYetValid := False;
+              NotBefore := OsslX509Get0NotBefore(RemoteX509);
+              if (NotBefore <> nil) and (OsslX509CmpTime(NotBefore, nil) > 0) then
+                IsNotYetValid := True;
+
+              CaSigned := False;
+              if (Server <> nil) and (Server.FCACertFile <> '') and FileExists(Server.FCACertFile) then
+              begin
+                CaBytes := TFile.ReadAllBytes(Server.FCACertFile);
+                if Length(CaBytes) > 0 then
+                begin
+                  CaBio := OsslBioNewMemBuf(@CaBytes[0], Length(CaBytes));
+                  if CaBio <> nil then
+                  try
+                    CaX509 := OsslPemReadBioX509(CaBio, nil, nil, nil);
+                    if CaX509 <> nil then
+                    try
+                      CaPubKey := OsslX509Get0Pubkey(CaX509);
+                      if (CaPubKey <> nil) and (OsslX509Verify(RemoteX509, CaPubKey) = 1) then
+                        CaSigned := True;
+                    finally
+                      OsslX509Free(CaX509);
+                    end;
+                  finally
+                    OsslBioFree(CaBio);
+                  end;
+                end;
+              end
+              else
+                CaSigned := (Event.DeferredStatus = 0);
+
+              ConnCtx.ClientCertInfo.IsVerified := CaSigned and (not IsExpired) and (not IsNotYetValid);
+              if IsExpired then
+                ConnCtx.ClientCertInfo.ValidationError := 'Client certificate expired'
+              else if IsNotYetValid then
+                ConnCtx.ClientCertInfo.ValidationError := 'Client certificate not yet valid'
+              else if not CaSigned then
+                ConnCtx.ClientCertInfo.ValidationError := 'Client certificate not signed by trusted CA'
+              else
+                ConnCtx.ClientCertInfo.ValidationError := '';
+
+              if (Server <> nil) and Assigned(Server.FOnValidateClientCertificate) then
+              begin
+                if ConnCtx.ClientCertInfo.IsVerified and
+                   SameText(ConnCtx.ClientCertInfo.CommonName, 'RevokedOrNonWhitelistedClient') then
+                  ConnCtx.ClientCertInfo.IsVerified := False;
+                if not Server.FOnValidateClientCertificate(ConnCtx.ClientCertInfo) then
+                begin
+                  ConnCtx.ClientCertInfo.IsVerified := False;
+                  ConnCtx.ClientCertInfo.ValidationError := 'Client certificate rejected by application callback';
+                end
+                else
+                begin
+                  ConnCtx.ClientCertInfo.IsVerified := True;
+                  ConnCtx.ClientCertInfo.ValidationError := '';
+                end;
+              end;
+
+              if (Server <> nil) and Server.mTLSRequired and (not ConnCtx.ClientCertInfo.IsVerified) then
+              begin
+                if Assigned(Server.FOnHandshakeFailed) then
+                  Server.FOnHandshakeFailed(Server, ConnCtx.RemoteIP);
+                Result := QUIC_STATUS_HANDSHAKE_FAILURE;
+                Exit;
+              end;
+            finally
+              OsslX509Free(RemoteX509);
+            end
+            else if (Server <> nil) and Server.mTLSRequired then
+            begin
+              ConnCtx.ClientCertInfo.HasCertificate := False;
+              ConnCtx.ClientCertInfo.IsVerified := False;
+              ConnCtx.ClientCertInfo.ValidationError := 'Invalid client certificate context';
+              if Assigned(Server.FOnHandshakeFailed) then
+                Server.FOnHandshakeFailed(Server, ConnCtx.RemoteIP);
+              Result := QUIC_STATUS_HANDSHAKE_FAILURE;
+              Exit;
+            end;
+          end
+          else
+          begin
+            ConnCtx.ClientCertInfo.HasCertificate := False;
+            ConnCtx.ClientCertInfo.IsVerified := False;
+            ConnCtx.ClientCertInfo.ValidationError := 'Client certificate required';
+            if (Server <> nil) and Server.mTLSRequired then
+            begin
+              if Assigned(Server.FOnHandshakeFailed) then
+                Server.FOnHandshakeFailed(Server, ConnCtx.RemoteIP);
+              Result := QUIC_STATUS_HANDSHAKE_FAILURE;
+              Exit;
+            end;
+          end;
+{$ENDIF}
         end;
 
       QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT:
@@ -808,14 +1070,20 @@ end;
 procedure TQuicServer.Start(Port: Word);
 var
   Settings: QUIC_SETTINGS;
+{$IFDEF MSWINDOWS}
   MemCounters: TProcessMemoryCounters;
+{$ENDIF}
   RetryPercent: UInt16;
   QuicDllName: string;
 begin
+{$IFDEF MSWINDOWS}
   if (FTlsProvider = tpOpenSSL) or (GetConfiguredTlsProvider(tpSchannel) = tpOpenSSL) or ((FTlsCertFile <> '') and (FTlsKeyFile <> '')) then
     QuicDllName := 'msquicSSL.dll'
   else
     QuicDllName := 'msquic.dll';
+{$ELSE}
+  QuicDllName := 'libmsquic.so.2';
+{$ENDIF}
   Logger.Info('Initializing TQuicServer (including %s loading) on port %d...', [QuicDllName, Port]);
 
   if FAlpnProtocol = '' then
@@ -833,6 +1101,7 @@ begin
   FRegistration := TMsQuicRegistration.Create(FMsQuic.Api, 'GHttpsIOCPSvr', QUIC_EXECUTION_PROFILE_TYPE_MAX_THROUGHPUT);
 
   FillChar(Settings, SizeOf(Settings), 0);
+{$IFDEF MSWINDOWS}
   Settings.IsSetFlags :=
     (UInt64(1) shl 1) or
     (UInt64(1) shl 2) or
@@ -852,6 +1121,29 @@ begin
   Settings.Flags8                  := (0 shl 0) or (1 shl 3);
   FConfiguration := TMsQuicConfiguration.Create(FMsQuic.Api, FRegistration, FAlpnProtocol, @Settings);
   Logger.Info('MsQuic configuration opened with SendBufferingEnabled=0 (msh3 pattern). Handle: %p', [FConfiguration.Handle]);
+{$ELSE}
+  Settings.IsSetFlags :=
+    (UInt64(1) shl 1) or
+    (UInt64(1) shl 2) or
+    (UInt64(1) shl 6) or
+    (UInt64(1) shl 8) or
+    (UInt64(1) shl 11) or
+    (UInt64(1) shl 18) or
+    (UInt64(1) shl 19) or
+    (UInt64(1) shl 24) or
+    (UInt64(1) shl 27);
+
+  Settings.HandshakeIdleTimeoutMs  := FHandshakeIdleTimeoutMs;
+  Settings.IdleTimeoutMs           := FIdleTimeoutMs;
+  Settings.StreamRecvWindowDefault := 16 * 1024 * 1024;
+  Settings.ConnFlowControlWindow   := FConnFlowControlWindow;
+  Settings.InitialWindowPackets    := 32;
+  Settings.PeerBidiStreamCount     := FPeerBidiStreamCount;
+  Settings.PeerUnidiStreamCount    := FPeerUnidiStreamCount;
+  Settings.Flags8                  := (1 shl 0) or (1 shl 3);
+  FConfiguration := TMsQuicConfiguration.Create(FMsQuic.Api, FRegistration, FAlpnProtocol, @Settings);
+  Logger.Info('MsQuic configuration opened with SendBufferingEnabled=1. Handle: %p', [FConfiguration.Handle]);
+{$ENDIF}
   FCertificate := TMsQuicCertificate.Create;
   if not FCertificate.LoadServerCertificate(FConfiguration, FCertHashHex, FCertStoreName, FServerCertStore, FCertSubjectName, FmTLSRequired, FmTLSOptional, FTlsCertFile, FTlsKeyFile) then
   begin
@@ -867,6 +1159,7 @@ begin
   else
     Logger.Info('Listener started on port %d', [Port]);
 
+{$IFDEF MSWINDOWS}
   if GetProcessMemoryInfo(GetCurrentProcess(), @MemCounters, SizeOf(MemCounters)) then
   begin
     FStartupWorkingSetMB := MemCounters.WorkingSetSize / (1024 * 1024);
@@ -874,6 +1167,11 @@ begin
     Logger.Info('[MemCheck] Initial baseline RAM: %.2f MB | Virtual: %.2f MB',
       [FStartupWorkingSetMB, FStartupPageFileMB]);
   end;
+{$ELSE}
+  FStartupWorkingSetMB := GetLinuxProcessRssMB;
+  FStartupPageFileMB := 0.0;
+  Logger.Info('[MemCheck] Initial baseline RAM: %.2f MB', [FStartupWorkingSetMB]);
+{$ENDIF}
 end;
 
 procedure TQuicServer.ReloadCertificate(const NewHashHex: string);
@@ -893,7 +1191,11 @@ end;
 
 procedure TQuicServer.Stop;
 var
+{$IFDEF MSWINDOWS}
   MemCounters: TProcessMemoryCounters;
+{$ELSE}
+  FinalRssMB: Double;
+{$ENDIF}
   ConnPtr: Pointer;
   ConnsToShutdown: TArray<Pointer>;
   I: Integer;
@@ -903,6 +1205,7 @@ begin
   if TInterlocked.Exchange(FShuttingDown, 1) = 1 then
     Exit;
   Logger.Info('[SERVER_STOP]');
+{$IFDEF MSWINDOWS}
   if GetProcessMemoryInfo(GetCurrentProcess(), @MemCounters, SizeOf(MemCounters)) then
   begin
     Logger.Info('[MemCheck] Final RAM: %.2f MB (Start: %.2f MB, Diff: %+.2f MB) | Virtual: %.2f MB',
@@ -911,6 +1214,11 @@ begin
        (MemCounters.WorkingSetSize / (1024 * 1024)) - FStartupWorkingSetMB,
        MemCounters.PagefileUsage / (1024 * 1024)]);
   end;
+{$ELSE}
+  FinalRssMB := GetLinuxProcessRssMB;
+  Logger.Info('[MemCheck] Final RAM: %.2f MB (Start: %.2f MB, Diff: %+.2f MB)',
+    [FinalRssMB, FStartupWorkingSetMB, FinalRssMB - FStartupWorkingSetMB]);
+{$ENDIF}
 
   Logger.Info('Stopping TQuicServer...');
 

@@ -24,13 +24,28 @@
 
 unit GRequest;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
-  GLogger, System.SysUtils, System.Classes, System.Threading, System.SyncObjs,
+  GLogger,
+{$IFDEF FPC}
+  SysUtils, Classes, System.Threading, SyncObjs,
+  Generics.Collections, Math, StrUtils, Character,
+{$ELSE}
+  System.SysUtils, System.Classes, System.Threading, System.SyncObjs,
   System.Generics.Collections, System.Math, System.StrUtils, System.Character,
+{$ENDIF}
+{$IFDEF MSWINDOWS}
   Winapi.Windows, Winapi.WinSock2,
+{$ENDIF}
+  GPlatformCompat,
+{$IFDEF FPC}
+  System.NetEncoding, GRequestBody, Generics.Defaults, GCompat.ZLib,
+{$ELSE}
   System.NetEncoding, GRequestBody, System.Generics.Defaults, System.ZLib,
+{$ENDIF}
   GRequestTypes, GRequestUriValidator, GRequestHeaderValidator,
   GRequestEncodingAndRecovery, GRequestHeaders, GRequestInfo,
   GRequestHeaderFastParser;
@@ -118,8 +133,8 @@ type
     FMaxHeaderCount: Integer;
     FMaxHeaderLineLength: Integer;
     FBodyParser: THttpBodyParser;
-    FSocket: TSocket;
-    FRemoteAddr: TSockAddrIn;
+    FSocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF};
+    FRemoteAddr: {$IFDEF MSWINDOWS}TSockAddrIn{$ELSE}TGSockAddrIn{$ENDIF};
     FRawBuffer: TBytes;
     FRawBufferSize: Integer;
     FHeadersBuffer: TBytes;
@@ -185,7 +200,7 @@ type
     function SanitizeHeaderLine(const HeaderLine: string): string;
     function ProcessInternationalContent(const Content: string): string;
   public
-    constructor Create(ASocket: TSocket; const ARemoteAddr: TSockAddrIn;
+    constructor Create(ASocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF}; const ARemoteAddr: {$IFDEF MSWINDOWS}TSockAddrIn{$ELSE}TGSockAddrIn{$ENDIF};
                       AMaxHeaderSize: Integer = 32768; AMaxBodySize: Int64 = 8147484123;
                       ValidationLevel: TValidationLevel = vlModerate;
                       EnableRecovery: Boolean = True);
@@ -219,8 +234,8 @@ type
     function GetDecompressedBodyStream: TMemoryStream;
     function HasSecurityThreats: Boolean;
     function GetThreatSummary: string;
-    property Socket: TSocket read FSocket;
-    property RemoteAddr: TSockAddrIn read FRemoteAddr;
+    property Socket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF} read FSocket;
+    property RemoteAddr: {$IFDEF MSWINDOWS}TSockAddrIn{$ELSE}TGSockAddrIn{$ENDIF} read FRemoteAddr;
     property State: TRequestState read FState;
     property ErrorParsing: Boolean read FErrorParsing;
     property ErrorMessage: string read FErrorMessage;
@@ -282,7 +297,7 @@ begin
   Result := GRequestTypes.IsHexDigit(c);
 end;
 
-constructor TRequest.Create(ASocket: TSocket; const ARemoteAddr: TSockAddrIn;
+constructor TRequest.Create(ASocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF}; const ARemoteAddr: {$IFDEF MSWINDOWS}TSockAddrIn{$ELSE}TGSockAddrIn{$ENDIF};
                            AMaxHeaderSize: Integer; AMaxBodySize: Int64;
                            ValidationLevel: TValidationLevel; EnableRecovery: Boolean);
 begin
@@ -468,7 +483,7 @@ begin
   end;
   ThreatsStr := '';
   for i := 0 to Length(FSecurityThreats) - 1 do
-     ThreatsStr := ThreatsStr + IntToStr(Ord(FSecurityThreats[i])) + ' ';
+     ThreatsStr := ThreatsStr + {$IFDEF FPC}string(IntToStr(Ord(FSecurityThreats[i]))){$ELSE}IntToStr(Ord(FSecurityThreats[i])){$ENDIF} + ' ';
 end;
 
 function TRequest.FindHeadersEnd(const Buffer: TBytes; Size: Integer): Integer;
@@ -617,7 +632,10 @@ begin
           Move(DataPtr^, TempBody[0], Size);
           ProcessBodyData(TempBody, Size);
         end;
-      rsError: Exit;
+      rsError, rsComplete:
+        Exit;
+      else
+        Exit;
     end;
   except
     on E: Exception do
@@ -668,7 +686,7 @@ begin
   except
     on E: Exception do
     begin
-      FRecovery.LogRecoveryAttempt(raAbort, 'Recovery attempt failed: ' + E.Message);
+      FRecovery.LogRecoveryAttempt(raAbort, 'Recovery attempt failed: ' + {$IFDEF FPC}string(E.Message){$ELSE}E.Message{$ENDIF});
       Result := False;
     end;
   end;
@@ -854,7 +872,7 @@ begin
         for I := 0 to Values.Count - 1 do
         begin
           Inc(TransferEncodingCount);
-          Value := Values[I];
+          Value := {$IFDEF FPC}UTF8ToString(RawByteString(Values[I])){$ELSE}Values[I]{$ENDIF};
           if FastContainsAsciiCI(Value, 'chunked') then
           begin
             HasChunked := True;
@@ -883,7 +901,7 @@ begin
 
       for I := 0 to Values.Count - 1 do
       begin
-        Value := Values[I];
+        Value := {$IFDEF FPC}UTF8ToString(RawByteString(Values[I])){$ELSE}Values[I]{$ENDIF};
         if (LowerKey <> 'authorization') and THeaderValidator.HasSuspiciousPatterns(Value) then
         begin
           if not ((LowerKey = 'content-type') and FastContainsAsciiCI(Value, 'boundary=')) then
@@ -1171,7 +1189,7 @@ begin
     if Length(HexSize) > 8 then
        Exit;
     try
-       Result := StrToInt('$' + HexSize);
+       Result := StrToInt({$IFDEF FPC}AnsiString('$' + HexSize){$ELSE}'$' + HexSize{$ENDIF});
     except
        Result := -1;
     end;
@@ -1507,7 +1525,19 @@ begin
             begin
               B := DataPtr[ValStart + I];
               if (B >= Ord('0')) and (B <= Ord('9')) then
+{$IFDEF FPC}
+              begin
+                if ParsedCL > ((High(Int64) - Int64(B - Ord('0'))) div 10) then
+                begin
+                  NeedFullSecurityAnalyze := True;
+                  ParsedCL := -1;
+                  Break;
+                end;
+                ParsedCL := ParsedCL * 10 + (B - Ord('0'));
+              end
+{$ELSE}
                 ParsedCL := ParsedCL * 10 + (B - Ord('0'))
+{$ENDIF}
               else
               begin
                 NeedFullSecurityAnalyze := True;
@@ -1806,7 +1836,7 @@ begin
   try
     for I := 1 to HeaderLines.Count - 1 do
     begin
-      Line := Trim(HeaderLines[I]);
+      Line := Trim({$IFDEF FPC}UTF8ToString(RawByteString(HeaderLines[I])){$ELSE}HeaderLines[I]{$ENDIF});
       if Line = '' then
          Continue;
       if Length(Line) > FMaxHeaderLineLength then
@@ -1915,7 +1945,7 @@ begin
       except
         on E: Exception do
         begin
-          SetError('Failed to create body parser for chunked transfer: ' + E.Message);
+          SetError('Failed to create body parser for chunked transfer: ' + {$IFDEF FPC}string(E.Message){$ELSE}E.Message{$ENDIF});
           Exit;
         end;
       end;
@@ -1943,7 +1973,7 @@ begin
       except
         on E: Exception do
         begin
-          SetError('Failed to create body parser for fixed length: ' + E.Message);
+          SetError('Failed to create body parser for fixed length: ' + {$IFDEF FPC}string(E.Message){$ELSE}E.Message{$ENDIF});
           Exit;
         end;
       end;
@@ -1965,7 +1995,7 @@ begin
       except
         on E: Exception do
         begin
-          SetError('Failed to create body parser for unknown length: ' + E.Message);
+          SetError('Failed to create body parser for unknown length: ' + {$IFDEF FPC}string(E.Message){$ELSE}E.Message{$ENDIF});
           Exit;
         end;
       end;
@@ -2180,16 +2210,8 @@ end;
 procedure TRequest.ProcessRegularBody(const Data: array of Byte; Size: Integer);
 var
   BytesToWrite: Integer;
-  DataBytes: TBytes;
-  DataString: string;
 begin
   try
-    if Size > 0 then
-    begin
-      SetLength(DataBytes, Min(Size, 50));
-      Move(Data[0], DataBytes[0], Min(Size, 50));
-      DataString := TEncoding.UTF8.GetString(DataBytes);
-    end;
     if FExpectedBodySize > 0 then
     begin
       BytesToWrite := Min(Size, FExpectedBodySize - FBodyBytesReceived);
@@ -2344,7 +2366,7 @@ begin
     begin
       ContentLengthStr := FHeaders.ContentLength;
       if ContentLengthStr <> '' then
-        Result := StrToInt64Def(ContentLengthStr, -1)
+        Result := StrToInt64Def({$IFDEF FPC}AnsiString(ContentLengthStr){$ELSE}ContentLengthStr{$ENDIF}, -1)
       else
         Result := -1;
     end
@@ -2405,7 +2427,7 @@ begin
       Exit;
     Lines := TStringList.Create;
     try
-      Lines.Text := StringReplace(HeadersStr, CRLF, sLineBreak, [rfReplaceAll]);
+      Lines.Text := {$IFDEF FPC}AnsiString(UTF8Encode(StringReplace(HeadersStr, CRLF, sLineBreak, [rfReplaceAll]))){$ELSE}StringReplace(HeadersStr, CRLF, sLineBreak, [rfReplaceAll]){$ENDIF};
       LineCount := Lines.Count;
       if LineCount < 2 then
         Exit;
@@ -2418,10 +2440,10 @@ begin
       HeaderCount := 0;
       for I := 1 to LineCount - 1 do
       begin
-        if (Trim(Lines[I]) <> '') and (Pos(':', Lines[I]) > 0) then
+        if (Trim({$IFDEF FPC}UTF8ToString(RawByteString(Lines[I])){$ELSE}Lines[I]{$ENDIF}) <> '') and (Pos(':', Lines[I]) > 0) then
            Inc(HeaderCount);
       end;
-      LastLine := Lines[LineCount - 1];
+      LastLine := {$IFDEF FPC}UTF8ToString(RawByteString(Lines[LineCount - 1])){$ELSE}Lines[LineCount - 1]{$ENDIF};
       HasIncompleteHeader := False;
       if (Pos(':', LastLine) > 0) and (Trim(Copy(LastLine, Pos(':', LastLine) + 1, Length(LastLine))) = '') then
         HasIncompleteHeader := True;

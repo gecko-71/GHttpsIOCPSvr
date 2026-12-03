@@ -1,4 +1,4 @@
-﻿{
+{
   MIT License
 
   Copyright (c) (c) 2026 GECKO-71
@@ -23,39 +23,220 @@
 }
 program ManageUsers;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
 {$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
+{$R *.res}
+{$ENDIF}
 
 uses
+{$IFDEF FPC}
+{$IFNDEF FPC_HEAPTRC}
+  cmem,
+{$ENDIF}
+  cthreads,
+  cwstring,
+  BaseUnix,
+  Types,
+  SysUtils,
+  Classes,
+  StrUtils,
+  Generics.Collections,
+  system.ioutils,
+  system.json,
+  system.hash,
+  GPlatformCompat in '..\src\GPlatformCompat.pas'
+{$ELSE}
   Windows,
+  Types,
   SysUtils,
   Classes,
   System.IOUtils,
   System.JSON,
   System.Hash,
   StrUtils,
-  Generics.Collections;
+  Generics.Collections,
+  GPlatformCompat in '..\src\GPlatformCompat.pas'
+{$ENDIF};
+
+function GStartsTextASCII(const APrefix, AStr: string): Boolean;
+begin
+  if Length(AStr) < Length(APrefix) then
+    Exit(False);
+  Result := GSameTextASCII(Copy(AStr, 1, Length(APrefix)), APrefix);
+end;
+
+procedure GDeleteFile(const APath: string);
+begin
+{$IFDEF FPC}
+  TFile.Delete(AnsiString(UTF8Encode(APath)));
+{$ELSE}
+  TFile.Delete(APath);
+{$ENDIF}
+end;
+
+procedure GMoveFile(const ASrc, ADst: string);
+begin
+{$IFDEF FPC}
+  TFile.Move(AnsiString(UTF8Encode(ASrc)), AnsiString(UTF8Encode(ADst)));
+{$ELSE}
+  TFile.Move(ASrc, ADst);
+{$ENDIF}
+end;
+
+procedure GCopyFile(const ASrc, ADst: string; AOverwrite: Boolean = False);
+begin
+{$IFDEF FPC}
+  TFile.Copy(AnsiString(UTF8Encode(ASrc)), AnsiString(UTF8Encode(ADst)), AOverwrite);
+{$ELSE}
+  TFile.Copy(ASrc, ADst, AOverwrite);
+{$ENDIF}
+end;
+
+function GReadAllBytes(const APath: string): TBytes;
+begin
+{$IFDEF FPC}
+  Result := TFile.ReadAllBytes(AnsiString(UTF8Encode(APath)));
+{$ELSE}
+  Result := TFile.ReadAllBytes(APath);
+{$ENDIF}
+end;
+
+procedure GWriteAllBytes(const APath: string; const AData: TBytes);
+begin
+{$IFDEF FPC}
+  TFile.WriteAllBytes(AnsiString(UTF8Encode(APath)), AData);
+{$ELSE}
+  TFile.WriteAllBytes(APath, AData);
+{$ENDIF}
+end;
+
+procedure GDeleteDirectory(const APath: string; ARecursive: Boolean);
+begin
+{$IFDEF FPC}
+  TDirectory.Delete(AnsiString(UTF8Encode(APath)), ARecursive);
+{$ELSE}
+  TDirectory.Delete(APath, ARecursive);
+{$ENDIF}
+end;
+
+function GBytesToHexLower(const ABytes: array of Byte): string;
+const
+  CHexChars: string = '0123456789abcdef';
+var
+  I: Integer;
+begin
+  Result := '';
+  SetLength(Result, Length(ABytes) * 2);
+  for I := 0 to High(ABytes) do
+  begin
+    Result[I * 2 + 1] := CHexChars[(ABytes[I] shr 4) + 1];
+    Result[I * 2 + 2] := CHexChars[(ABytes[I] and $0F) + 1];
+  end;
+end;
+
+function GStrToIntDef(const AStr: string; ADefault: Integer): Integer;
+var
+  Code, ParsedVal: Integer;
+begin
+  Val(AStr, ParsedVal, Code);
+  if Code = 0 then
+    Result := ParsedVal
+  else
+    Result := ADefault;
+end;
+
+function GGetDirectories(const APath: string; const APattern: string = ''): TArray<string>;
+var
+  RawDirs: TStringDynArray;
+  I: Integer;
+begin
+  Result := nil;
+{$IFDEF FPC}
+  if APattern <> '' then
+    RawDirs := TDirectory.GetDirectories(AnsiString(UTF8Encode(APath)), AnsiString(UTF8Encode(APattern)))
+  else
+    RawDirs := TDirectory.GetDirectories(AnsiString(UTF8Encode(APath)));
+  SetLength(Result, Length(RawDirs));
+  for I := 0 to High(RawDirs) do
+    Result[I] := UTF8ToString(RawByteString(RawDirs[I]));
+{$ELSE}
+  if APattern <> '' then
+    RawDirs := TDirectory.GetDirectories(APath, APattern)
+  else
+    RawDirs := TDirectory.GetDirectories(APath);
+  SetLength(Result, Length(RawDirs));
+  for I := 0 to High(RawDirs) do
+    Result[I] := RawDirs[I];
+{$ENDIF}
+end;
+
+function GGetFiles(const APath: string): TArray<string>;
+var
+  RawFiles: TStringDynArray;
+  I: Integer;
+begin
+  Result := nil;
+{$IFDEF FPC}
+  RawFiles := TDirectory.GetFiles(AnsiString(UTF8Encode(APath)));
+  SetLength(Result, Length(RawFiles));
+  for I := 0 to High(RawFiles) do
+    Result[I] := UTF8ToString(RawByteString(RawFiles[I]));
+{$ELSE}
+  RawFiles := TDirectory.GetFiles(APath);
+  SetLength(Result, Length(RawFiles));
+  for I := 0 to High(RawFiles) do
+    Result[I] := RawFiles[I];
+{$ENDIF}
+end;
+
+procedure GWriteAllTextUtf8(const APath, AText: string);
+begin
+{$IFDEF FPC}
+  TFile.WriteAllText(AnsiString(UTF8Encode(APath)), AnsiString(UTF8Encode(AText)), TEncoding.UTF8);
+{$ELSE}
+  TFile.WriteAllText(APath, AText, TEncoding.UTF8);
+{$ENDIF}
+end;
+
+function GIfThenStr(ACond: Boolean; const ATrue, AFalse: string): string;
+begin
+  if ACond then
+    Result := ATrue
+  else
+    Result := AFalse;
+end;
 
 function GetExeDir: string;
 begin
-  Result := ExtractFilePath(ParamStr(0));
+  Result := GExtractFilePath(GParamStr(0));
+{$IFDEF MSWINDOWS}
   if Result = '' then
-    Result := ExtractFilePath(GetModuleName(HInstance));
-  if (Result <> '') and (Result[Length(Result)] <> '\') then
-    Result := Result + '\';
+    Result := GExtractFilePath(GetModuleName(HInstance));
+{$ENDIF}
+  if (Result <> '') and (Result[Length(Result)] <> '/') and (Result[Length(Result)] <> '\') then
+    Result := Result + PathDelim;
 end;
 
 function GetUsersPath: string;
 begin
-  Result := TPath.Combine(GetExeDir, 'users.json');
+  Result := GPathCombine(GetExeDir, 'users.json');
 end;
 
 function HasFlag(const AName: string): Boolean; forward;
 
 function GetAppsPath: string;
 begin
-  Result := TPath.Combine(GetExeDir, 'apps.json');
+  Result := GPathCombine(GetExeDir, 'apps.json');
 end;
 
+{$IFDEF MSWINDOWS}
 const
   BCRYPT_USE_SYSTEM_PREFERRED_RNG = $00000002;
   BCRYPT_ALG_HANDLE_HMAC_FLAG = $00000008;
@@ -90,34 +271,47 @@ function BCryptDeriveKeyPBKDF2(
   pbDerivedKey: PByte;
   cbDerivedKey: ULONG;
   dwFlags: ULONG): LongInt; stdcall; external 'bcrypt.dll';
+{$ELSE}
+function PKCS5_PBKDF2_HMAC(const pass: PAnsiChar; passlen: Integer; const salt: PByte; saltlen: Integer; iter: Integer; digest: Pointer; keylen: Integer; out_key: PByte): Integer; cdecl; external 'libcrypto.so.3';
+function EVP_sha256: Pointer; cdecl; external 'libcrypto.so.3';
+function RAND_bytes(buf: PByte; num: Integer): Integer; cdecl; external 'libcrypto.so.3';
+{$ENDIF}
 
 function GenerateSalt(const AUsername: string): string;
 var
   SaltBytes: array[0..15] of Byte;
   I: Integer;
 begin
+{$IFDEF MSWINDOWS}
   if BCryptGenRandom(0, @SaltBytes[0], Length(SaltBytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) <> 0 then
   begin
     for I := 0 to High(SaltBytes) do
       SaltBytes[I] := Random(256);
   end;
-  Result := '';
-  for I := 0 to High(SaltBytes) do
-    Result := Result + IntToHex(SaltBytes[I], 2).ToLower;
+{$ELSE}
+  if RAND_bytes(@SaltBytes[0], Length(SaltBytes)) <> 1 then
+  begin
+    for I := 0 to High(SaltBytes) do
+      SaltBytes[I] := Random(256);
+  end;
+{$ENDIF}
+  Result := GBytesToHexLower(SaltBytes);
 end;
 
 function ComputeHash(const ASalt, APassword: string): string;
 var
+{$IFDEF MSWINDOWS}
   hAlg: THandle;
+  pPass, pSalt: PByte;
+{$ENDIF}
   PassBytes, SaltBytes: TBytes;
   DerivedBytes: array[0..31] of Byte;
-  I: Integer;
-  pPass, pSalt: PByte;
 begin
   Result := '';
   PassBytes := TEncoding.UTF8.GetBytes(APassword);
   SaltBytes := TEncoding.UTF8.GetBytes(ASalt);
   FillChar(DerivedBytes[0], Length(DerivedBytes), 0);
+{$IFDEF MSWINDOWS}
   if BCryptOpenAlgorithmProvider(hAlg, BCRYPT_SHA256_ALGORITHM, nil, BCRYPT_ALG_HANDLE_HMAC_FLAG) = 0 then
   begin
     try
@@ -129,15 +323,23 @@ begin
         pSalt := @SaltBytes[0];
       if BCryptDeriveKeyPBKDF2(hAlg, pPass, Length(PassBytes), pSalt, Length(SaltBytes), 100000, @DerivedBytes[0], Length(DerivedBytes), 0) = 0 then
       begin
-        for I := 0 to High(DerivedBytes) do
-          Result := Result + IntToHex(DerivedBytes[I], 2).ToLower;
+        Result := GBytesToHexLower(DerivedBytes);
       end;
     finally
       BCryptCloseAlgorithmProvider(hAlg, 0);
     end;
   end;
+{$ELSE}
+  if Length(PassBytes) > 0 then
+  begin
+    if PKCS5_PBKDF2_HMAC(PAnsiChar(@PassBytes[0]), Length(PassBytes), @SaltBytes[0], Length(SaltBytes), 100000, EVP_sha256, 32, @DerivedBytes[0]) <> 0 then
+    begin
+      Result := GBytesToHexLower(DerivedBytes);
+    end;
+  end;
+{$ENDIF}
   if Result <> '' then
-    Result := Format('PBKDF2$100000$%s', [Result]);
+    Result := GFormat('PBKDF2$100000$%s', [Result]);
 end;
 
 procedure BackupFile(const AFilePath: string);
@@ -145,41 +347,43 @@ var
   Dir, BaseName, Ext, Prefix, OldF, NewF: string;
   I: Integer;
 begin
-  if not FileExists(AFilePath) then
+  if not GFileExists(AFilePath) then
     Exit;
-  Dir := ExtractFilePath(AFilePath);
+  Dir := GExtractFilePath(AFilePath);
   BaseName := ExtractFileName(AFilePath);
   Ext := ExtractFileExt(AFilePath);
   Prefix := ChangeFileExt(BaseName, '');
 
-  OldF := TPath.Combine(Dir, Format('%s_v5%s', [Prefix, Ext]));
-  if FileExists(OldF) then
-    TFile.Delete(OldF);
+  OldF := GPathCombine(Dir, GFormat('%s_v5%s', [Prefix, Ext]));
+  if GFileExists(OldF) then
+    GDeleteFile(OldF);
 
   for I := 4 downto 1 do
   begin
-    OldF := TPath.Combine(Dir, Format('%s_v%d%s', [Prefix, I, Ext]));
-    NewF := TPath.Combine(Dir, Format('%s_v%d%s', [Prefix, I + 1, Ext]));
-    if FileExists(OldF) then
+    OldF := GPathCombine(Dir, GFormat('%s_v%d%s', [Prefix, I, Ext]));
+    NewF := GPathCombine(Dir, GFormat('%s_v%d%s', [Prefix, I + 1, Ext]));
+    if GFileExists(OldF) then
     begin
-      if FileExists(NewF) then
-        TFile.Delete(NewF);
-      TFile.Move(OldF, NewF);
+      if GFileExists(NewF) then
+        GDeleteFile(NewF);
+      GMoveFile(OldF, NewF);
     end;
   end;
 
-  NewF := TPath.Combine(Dir, Format('%s_v1%s', [Prefix, Ext]));
-  TFile.Copy(AFilePath, NewF);
+  NewF := GPathCombine(Dir, GFormat('%s_v1%s', [Prefix, Ext]));
+  GCopyFile(AFilePath, NewF);
 end;
 
 procedure GrantSandboxPermissions(const ADir: string);
+{$IFDEF MSWINDOWS}
 var
   Cmd: string;
   SI: TStartupInfo;
   PI: TProcessInformation;
 begin
-  if (ADir = '') or not TDirectory.Exists(ADir) then Exit;
-  Cmd := Format('icacls "%s" /grant "*S-1-5-11:(OI)(CI)F" /T /Q', [ADir]);
+  if (ADir = '') or not GDirectoryExists(ADir) then
+    Exit;
+  Cmd := GFormat('icacls "%s" /grant "*S-1-5-11:(OI)(CI)F" /T /Q', [ADir]);
   FillChar(SI, SizeOf(SI), 0);
   SI.cb := SizeOf(SI);
   SI.dwFlags := STARTF_USESHOWWINDOW;
@@ -192,6 +396,13 @@ begin
     CloseHandle(PI.hThread);
   end;
 end;
+{$ELSE}
+begin
+  if (ADir = '') or not GDirectoryExists(ADir) then
+    Exit;
+  FpChmod(PAnsiChar(AnsiString(ADir)), &755);
+end;
+{$ENDIF}
 
 function SplitComma(const AText: string): TArray<string>;
 var
@@ -199,6 +410,7 @@ var
   I, Count: Integer;
   S: string;
 begin
+  Result := nil;
   Parts := AText.Split([',']);
   Count := 0;
   SetLength(Result, Length(Parts));
@@ -243,19 +455,19 @@ begin
     Exit(False);
 
   Leaf := ExtractFileName(ExcludeTrailingPathDelimiter(Trim(ASandboxDir)));
-  if not StartsText('sandbox_', Leaf) then
+  if not GStartsTextASCII('sandbox_', Leaf) then
     Exit(False);
 
-  NormSandbox := LowerCase(ExcludeTrailingPathDelimiter(TPath.GetFullPath(TPath.Combine(ABaseDir, ASandboxDir))));
-  NormBase := LowerCase(ExcludeTrailingPathDelimiter(TPath.GetFullPath(ABaseDir)));
-  ParentOfBase := LowerCase(ExcludeTrailingPathDelimiter(TPath.GetFullPath(ExtractFilePath(NormBase))));
+  NormSandbox := LowerCase(ExcludeTrailingPathDelimiter(GGetFullPath(GPathCombine(ABaseDir, ASandboxDir))));
+  NormBase := LowerCase(ExcludeTrailingPathDelimiter(GGetFullPath(ABaseDir)));
+  ParentOfBase := LowerCase(ExcludeTrailingPathDelimiter(GGetFullPath(GExtractFilePath(NormBase))));
 
   if (NormSandbox = NormBase) or (NormSandbox = ParentOfBase) or (Length(NormSandbox) <= Length(NormBase)) then
     Exit(False);
 
-  if SameText(Leaf, 'web') or SameText(Leaf, 'apps') or SameText(Leaf, 'python') or
-     SameText(Leaf, 'trusted_clients') or SameText(Leaf, 'certs') or SameText(Leaf, 'bin') or
-     SameText(Leaf, 'conf') or SameText(Leaf, 'config') or SameText(Leaf, 'log') or SameText(Leaf, 'logs') then
+  if GSameTextASCII(Leaf, 'web') or GSameTextASCII(Leaf, 'apps') or GSameTextASCII(Leaf, 'python') or
+     GSameTextASCII(Leaf, 'trusted_clients') or GSameTextASCII(Leaf, 'certs') or GSameTextASCII(Leaf, 'bin') or
+     GSameTextASCII(Leaf, 'conf') or GSameTextASCII(Leaf, 'config') or GSameTextASCII(Leaf, 'log') or GSameTextASCII(Leaf, 'logs') then
     Exit(False);
 
   Result := True;
@@ -288,9 +500,9 @@ var
   Val: TJSONValue;
 begin
   Result := nil;
-  if not FileExists(AFilePath) then
+  if not GFileExists(AFilePath) then
     Exit;
-  RawBytes := TFile.ReadAllBytes(AFilePath);
+  RawBytes := GReadAllBytes(AFilePath);
   if (Length(RawBytes) >= 3) and (RawBytes[0] = $EF) and (RawBytes[1] = $BB) and (RawBytes[2] = $BF) then
     RawBytes := Copy(RawBytes, 3, Length(RawBytes) - 3);
   Content := string(TEncoding.UTF8.GetString(RawBytes));
@@ -309,28 +521,34 @@ begin
   BackupFile(AFilePath);
   RawBytes := TEncoding.UTF8.GetBytes(ARoot.Format(2) + sLineBreak);
   TempFile := AFilePath + '.tmp';
-  TFile.WriteAllBytes(TempFile, RawBytes);
+  GWriteAllBytes(TempFile, RawBytes);
+{$IFDEF MSWINDOWS}
   if not MoveFileExW(PWideChar(WideString(TempFile)), PWideChar(WideString(AFilePath)), MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then
   begin
-    TFile.Delete(TempFile);
-    TFile.WriteAllBytes(AFilePath, RawBytes);
+    GDeleteFile(TempFile);
+    GWriteAllBytes(AFilePath, RawBytes);
   end;
+{$ELSE}
+  if GFileExists(AFilePath) then
+    GDeleteFile(AFilePath);
+  GMoveFile(TempFile, AFilePath);
+{$ENDIF}
 
-  BaseDir := ExtractFilePath(AFilePath);
+  BaseDir := GExtractFilePath(AFilePath);
   FileName := ExtractFileName(AFilePath);
-  AltPath := TPath.GetFullPath(TPath.Combine(BaseDir, '..\..\' + FileName));
-  if FileExists(AltPath) and not SameText(AltPath, AFilePath) then
+  AltPath := GGetFullPath(GPathCombine(BaseDir, '..\..\' + FileName));
+  if GFileExists(AltPath) and not GSameTextASCII(AltPath, AFilePath) then
   begin
     BackupFile(AltPath);
-    TFile.WriteAllBytes(AltPath, RawBytes);
+    GWriteAllBytes(AltPath, RawBytes);
   end
   else
   begin
-    AltPath := TPath.GetFullPath(TPath.Combine(BaseDir, 'Win64\Debug\' + FileName));
-    if FileExists(AltPath) and not SameText(AltPath, AFilePath) then
+    AltPath := GGetFullPath(GPathCombine(BaseDir, 'Win64\Debug\' + FileName));
+    if GFileExists(AltPath) and not GSameTextASCII(AltPath, AFilePath) then
     begin
       BackupFile(AltPath);
-      TFile.WriteAllBytes(AltPath, RawBytes);
+      GWriteAllBytes(AltPath, RawBytes);
     end;
   end;
 end;
@@ -380,7 +598,7 @@ begin
   else if Val is TJSONFalse then
     Result := False
   else if Val <> nil then
-    Result := SameText(Val.Value, 'true');
+    Result := GSameTextASCII(Val.Value, 'true');
 end;
 
 function GetInt(AObj: TJSONObject; const AName: string; ADefault: Integer = 0): Integer;
@@ -393,7 +611,7 @@ begin
   if Val is TJSONNumber then
     Result := TJSONNumber(Val).AsInt
   else if Val <> nil then
-    Result := StrToIntDef(Val.Value, ADefault);
+    Result := GStrToIntDef(Val.Value, ADefault);
 end;
 
 function LoadUsersArray(const AFilePath: string; out ARoot: TJSONObject): TJSONArray;
@@ -439,7 +657,7 @@ begin
       Exit;
     end;
 
-    Writeln(Format('%-12s %-8s %-16s %-5s %-8s %-9s %-16s %-20s', ['Username', 'Role', 'Cert', 'Net', 'JobOnly', 'FullDisk', 'Sandbox', 'Apps']));
+    Writeln(GFormat('%-12s %-8s %-16s %-5s %-8s %-9s %-16s %-20s', ['Username', 'Role', 'Cert', 'Net', 'JobOnly', 'FullDisk', 'Sandbox', 'Apps']));
     Writeln(StringOfChar('-', 100));
     for I := 0 to UsersArr.Count - 1 do
     begin
@@ -466,10 +684,10 @@ begin
         AppsStr := string.Join(', ', JsonArrayToArray(AppsArr))
       else
         AppsStr := '*';
-      Writeln(Format('%-12s %-8s %-16s %-5s %-8s %-9s %-16s %-20s', [UName, URole, CertStr, NetStr, JobStr, FullDiskStr, USandbox, AppsStr]));
+      Writeln(GFormat('%-12s %-8s %-16s %-5s %-8s %-9s %-16s %-20s', [UName, URole, CertStr, NetStr, JobStr, FullDiskStr, USandbox, AppsStr]));
     end;
     Writeln;
-    Writeln(Format('Total users: %d', [UsersArr.Count]));
+    Writeln(GFormat('Total users: %d', [UsersArr.Count]));
     Writeln;
   finally
     Root.Free;
@@ -499,7 +717,7 @@ begin
     begin
       UserObj := UsersArr.Items[I] as TJSONObject;
       UName := GetStr(UserObj, 'username');
-      if SameText(UName, AUsername) then
+      if GSameTextASCII(UName, AUsername) then
       begin
         Found := True;
         URole := GetStr(UserObj, 'role', 'user');
@@ -540,29 +758,29 @@ begin
           AppsStr := '*';
 
         Writeln('============================================================');
-        Writeln(Format(' User Details: %s', [UName]));
+        Writeln(GFormat(' User Details: %s', [UName]));
         Writeln('============================================================');
-        Writeln(Format('  Role:             %s', [URole]));
-        Writeln(Format('  Client Certificate: %s', [GetStr(UserObj, 'clientCertificate', 'None (Password auth only)')]));
-        Writeln(Format('  Sandbox:          %s', [USandbox]));
-        Writeln(Format('  Network Access:   %s', [NetStr]));
-        Writeln(Format('  Job-Only Access:  %s', [JobStr]));
-        Writeln(Format('  Full Disk Access: %s', [FullDiskStr]));
-        Writeln(Format('  PowerShell Outside Sandbox: %s', [IfThen(GetBool(GrantsObj, 'powershellAccessEverywhere', GetBool(GrantsObj, 'powershellOutsideSandbox', False)), 'YES', 'NO')]));
-        Writeln(Format('  Upload Access:    %s', [UploadStr]));
-        Writeln(Format('  Download Access:  %s', [DownloadStr]));
-        Writeln(Format('  Allowed Apps:     %s', [AppsStr]));
-        Writeln(Format('  Allowed Read:     %s', [ReadStr]));
-        Writeln(Format('  Allowed Write:    %s', [WriteStr]));
-        Writeln(Format('  Salt:             %s', [SaltStr]));
-        Writeln(Format('  Password Hash:    %s', [HashStr]));
+        Writeln(GFormat('  Role:             %s', [URole]));
+        Writeln(GFormat('  Client Certificate: %s', [GetStr(UserObj, 'clientCertificate', 'None (Password auth only)')]));
+        Writeln(GFormat('  Sandbox:          %s', [USandbox]));
+        Writeln(GFormat('  Network Access:   %s', [NetStr]));
+        Writeln(GFormat('  Job-Only Access:  %s', [JobStr]));
+        Writeln(GFormat('  Full Disk Access: %s', [FullDiskStr]));
+        Writeln(GFormat('  PowerShell Outside Sandbox: %s', [GIfThenStr(GetBool(GrantsObj, 'powershellAccessEverywhere', GetBool(GrantsObj, 'powershellOutsideSandbox', False)), 'YES', 'NO')]));
+        Writeln(GFormat('  Upload Access:    %s', [UploadStr]));
+        Writeln(GFormat('  Download Access:  %s', [DownloadStr]));
+        Writeln(GFormat('  Allowed Apps:     %s', [AppsStr]));
+        Writeln(GFormat('  Allowed Read:     %s', [ReadStr]));
+        Writeln(GFormat('  Allowed Write:    %s', [WriteStr]));
+        Writeln(GFormat('  Salt:             %s', [SaltStr]));
+        Writeln(GFormat('  Password Hash:    %s', [HashStr]));
         Writeln('============================================================');
         Writeln;
         Break;
       end;
     end;
     if not Found then
-      Writeln(Format('[ERROR] User ''%s'' not found.', [AUsername]));
+      Writeln(GFormat('[ERROR] User ''%s'' not found.', [AUsername]));
   finally
     Root.Free;
   end;
@@ -585,7 +803,7 @@ begin
   if (AUsername = '') or (Pos(' ', AUsername) > 0) or (Pos(':', AUsername) > 0) or
      (Pos('/', AUsername) > 0) or (Pos('\', AUsername) > 0) or (Pos('"', AUsername) > 0) then
   begin
-    Writeln(Format('[ERROR] Invalid username ''%s''. Usernames cannot contain spaces, colons, or slashes.', [AUsername]));
+    Writeln(GFormat('[ERROR] Invalid username ''%s''. Usernames cannot contain spaces, colons, or slashes.', [AUsername]));
     Exit;
   end;
 
@@ -607,13 +825,13 @@ begin
     EffectiveApps := AApps
   else
   begin
-    if SameText(EffectiveRole, 'admin') then
+    if GSameTextASCII(EffectiveRole, 'admin') then
       EffectiveApps := ['*']
     else
       EffectiveApps := ['far', 'edit', 'powershell', 'pytui', 'python'];
   end;
 
-  if SameText(EffectiveRole, 'admin') then
+  if GSameTextASCII(EffectiveRole, 'admin') then
   begin
     EffectiveJobOnly := True;
     EffectiveFullDisk := True;
@@ -630,17 +848,17 @@ begin
     EffectiveDirsWrite := ADirsWrite;
   end;
 
-  FullSandbox := TPath.Combine(GetExeDir, EffectiveSandbox);
-  if not TDirectory.Exists(FullSandbox) then
+  FullSandbox := GPathCombine(GetExeDir, EffectiveSandbox);
+  if not GDirectoryExists(FullSandbox) then
   begin
-    TDirectory.CreateDirectory(FullSandbox);
+    GForceDirectories(FullSandbox);
     Writeln('[OK] Created sandbox directory: ', FullSandbox);
   end;
-  TDirectory.CreateDirectory(TPath.Combine(FullSandbox, 'AppData'));
-  TDirectory.CreateDirectory(TPath.Combine(FullSandbox, 'Documents'));
-  TDirectory.CreateDirectory(TPath.Combine(FullSandbox, 'tmp'));
-  TDirectory.CreateDirectory(TPath.Combine(FullSandbox, 'profile'));
-  TDirectory.CreateDirectory(TPath.Combine(FullSandbox, 'apps'));
+  GForceDirectories(GPathCombine(FullSandbox, 'AppData'));
+  GForceDirectories(GPathCombine(FullSandbox, 'Documents'));
+  GForceDirectories(GPathCombine(FullSandbox, 'tmp'));
+  GForceDirectories(GPathCombine(FullSandbox, 'profile'));
+  GForceDirectories(GPathCombine(FullSandbox, 'apps'));
   GrantSandboxPermissions(FullSandbox);
 
   UsersArr := LoadUsersArray(GetUsersPath, Root);
@@ -673,7 +891,7 @@ begin
     ExistingIdx := -1;
     for I := 0 to UsersArr.Count - 1 do
     begin
-      if SameText(GetStr(UsersArr.Items[I] as TJSONObject, 'username'), AUsername) then
+      if GSameTextASCII(GetStr(UsersArr.Items[I] as TJSONObject, 'username'), AUsername) then
       begin
         ExistingIdx := I;
         Break;
@@ -682,7 +900,7 @@ begin
 
     if (ExistingIdx >= 0) and not HasFlag('force') then
     begin
-      Writeln(Format('[ERROR] User ''%s'' already exists! Use edit command or --force.', [AUsername]));
+      Writeln(GFormat('[ERROR] User ''%s'' already exists! Use edit command or --force.', [AUsername]));
       UserObj.Free;
       Exit;
     end;
@@ -691,18 +909,18 @@ begin
     begin
       UsersArr.Remove(ExistingIdx).Free;
       UsersArr.AddElement(UserObj);
-      Writeln(Format('[OK] Updated existing user ''%s'' in %s', [AUsername, GetUsersPath]));
+      Writeln(GFormat('[OK] Updated existing user ''%s'' in %s', [AUsername, GetUsersPath]));
     end
     else
     begin
       UsersArr.AddElement(UserObj);
-      Writeln(Format('[OK] Added new user ''%s'' to %s', [AUsername, GetUsersPath]));
+      Writeln(GFormat('[OK] Added new user ''%s'' to %s', [AUsername, GetUsersPath]));
     end;
 
     SaveRootObject(GetUsersPath, Root);
 
     Writeln;
-    Writeln(Format('User ''%s'' successfully configured!', [AUsername]));
+    Writeln(GFormat('User ''%s'' successfully configured!', [AUsername]));
     Writeln('  Role:    ', EffectiveRole);
     Writeln('  Sandbox: ', EffectiveSandbox);
     Writeln('  Apps:    ', string.Join(', ', EffectiveApps));
@@ -729,7 +947,7 @@ begin
     for I := 0 to UsersArr.Count - 1 do
     begin
       UserObj := UsersArr.Items[I] as TJSONObject;
-      if SameText(GetStr(UserObj, 'username'), AUsername) then
+      if GSameTextASCII(GetStr(UserObj, 'username'), AUsername) then
       begin
         Salt := GenerateSalt(AUsername);
         PwdHash := ComputeHash(Salt, ANewPassword);
@@ -746,13 +964,13 @@ begin
     begin
       SaveRootObject(GetUsersPath, Root);
       Writeln;
-      Writeln(Format('Password for ''%s'' successfully updated!', [AUsername]));
+      Writeln(GFormat('Password for ''%s'' successfully updated!', [AUsername]));
       Writeln;
     end
     else
     begin
       Writeln;
-      Writeln(Format('[ERROR] User ''%s'' not found.', [AUsername]));
+      Writeln(GFormat('[ERROR] User ''%s'' not found.', [AUsername]));
       Writeln;
       ExitCode := 1;
     end;
@@ -769,8 +987,10 @@ var
   I: Integer;
   Found: Boolean;
   SandboxDir, FullSandbox, CanonicalSandbox, CanonicalExeDir, ParentSandbox: string;
+{$IFDEF MSWINDOWS}
   Leaf, SafeLeaf, PathHash: string;
   Ch: Char;
+{$ENDIF}
 begin
   SandboxDir := '';
   UsersArr := LoadUsersArray(GetUsersPath, Root);
@@ -779,12 +999,12 @@ begin
     for I := 0 to UsersArr.Count - 1 do
     begin
       UserObj := UsersArr.Items[I] as TJSONObject;
-      if SameText(GetStr(UserObj, 'username'), AUsername) then
+      if GSameTextASCII(GetStr(UserObj, 'username'), AUsername) then
       begin
         SandboxDir := GetStr(UserObj, 'sandbox');
         if (SandboxDir <> '') and not IsSafeSandboxDirectory(SandboxDir, GetExeDir) then
         begin
-          Writeln(Format('[ERROR] Refusing to delete protected or non-sandbox directory: %s', [SandboxDir]));
+          Writeln(GFormat('[ERROR] Refusing to delete protected or non-sandbox directory: %s', [SandboxDir]));
           ExitCode := 1;
           Exit;
         end;
@@ -798,43 +1018,47 @@ begin
     begin
       SaveRootObject(GetUsersPath, Root);
       Writeln;
-      Writeln(Format('User ''%s'' deleted from configuration.', [AUsername]));
+      Writeln(GFormat('User ''%s'' deleted from configuration.', [AUsername]));
       if SandboxDir <> '' then
       begin
+{$IFDEF MSWINDOWS}
         Leaf := ExtractFileName(ExcludeTrailingPathDelimiter(SandboxDir));
         SafeLeaf := '';
         for Ch in Leaf do
           if CharInSet(Ch, ['a'..'z', 'A'..'Z', '0'..'9', '_', '-']) then
             SafeLeaf := SafeLeaf + Ch;
-        FullSandbox := TPath.Combine(GetExeDir, SandboxDir);
-        PathHash := Copy(THashSHA2.GetHashString(TPath.GetFullPath(FullSandbox)), 1, 12);
+        FullSandbox := GPathCombine(GetExeDir, SandboxDir);
+        PathHash := Copy(THashSHA2.GetHashString(GGetFullPath(FullSandbox)), 1, 12);
         DeleteAppContainerProfile(PWideChar(WideString('GTermBox.' + SafeLeaf + '.' + PathHash)));
         DeleteAppContainerProfile(PWideChar(WideString('GTermBox.' + SafeLeaf)));
-        if TDirectory.Exists(FullSandbox) then
+{$ELSE}
+        FullSandbox := GPathCombine(GetExeDir, SandboxDir);
+{$ENDIF}
+        if GDirectoryExists(FullSandbox) then
         begin
-          CanonicalSandbox := TPath.GetFullPath(FullSandbox);
-          CanonicalExeDir := TPath.GetFullPath(GetExeDir);
+          CanonicalSandbox := GGetFullPath(FullSandbox);
+          CanonicalExeDir := GGetFullPath(GetExeDir);
           if (CanonicalSandbox <> CanonicalExeDir) and (Length(CanonicalSandbox) > Length(CanonicalExeDir)) then
           begin
             try
-              TDirectory.Delete(FullSandbox, True);
-              Writeln(Format('[OK] Deleted sandbox directory from disk: %s', [FullSandbox]));
+              GDeleteDirectory(FullSandbox, True);
+              Writeln(GFormat('[OK] Deleted sandbox directory from disk: %s', [FullSandbox]));
             except
               on E: Exception do
-                Writeln(Format('[WARN] Could not delete sandbox directory: %s (%s)', [FullSandbox, E.Message]));
+                Writeln(GFormat('[WARN] Could not delete sandbox directory: %s (%s)', [FullSandbox, E.Message]));
             end;
           end;
         end;
-        ParentSandbox := TPath.Combine(ExtractFilePath(ExcludeTrailingPathDelimiter(GetExeDir)), SandboxDir);
-        if TDirectory.Exists(ParentSandbox) then
+        ParentSandbox := GPathCombine(GExtractFilePath(ExcludeTrailingPathDelimiter(GetExeDir)), SandboxDir);
+        if GDirectoryExists(ParentSandbox) then
         begin
-          CanonicalSandbox := TPath.GetFullPath(ParentSandbox);
-          CanonicalExeDir := TPath.GetFullPath(ExtractFilePath(ExcludeTrailingPathDelimiter(GetExeDir)));
+          CanonicalSandbox := GGetFullPath(ParentSandbox);
+          CanonicalExeDir := GGetFullPath(GExtractFilePath(ExcludeTrailingPathDelimiter(GetExeDir)));
           if (CanonicalSandbox <> CanonicalExeDir) and (Length(CanonicalSandbox) > Length(CanonicalExeDir)) then
           begin
             try
-              TDirectory.Delete(ParentSandbox, True);
-              Writeln(Format('[OK] Deleted parent sandbox directory from disk: %s', [ParentSandbox]));
+              GDeleteDirectory(ParentSandbox, True);
+              Writeln(GFormat('[OK] Deleted parent sandbox directory from disk: %s', [ParentSandbox]));
             except
             end;
           end;
@@ -845,7 +1069,7 @@ begin
     else
     begin
       Writeln;
-      Writeln(Format('[ERROR] User ''%s'' not found.', [AUsername]));
+      Writeln(GFormat('[ERROR] User ''%s'' not found.', [AUsername]));
       Writeln;
       ExitCode := 1;
     end;
@@ -871,7 +1095,7 @@ begin
       Exit;
     end;
 
-    Writeln(Format('%-14s %-24s %-10s %-5s %-26s %-16s', ['ID', 'Name', 'Sandbox', 'Net', 'Command', 'Roles']));
+    Writeln(GFormat('%-14s %-24s %-10s %-5s %-26s %-16s', ['ID', 'Name', 'Sandbox', 'Net', 'Command', 'Roles']));
     Writeln(StringOfChar('-', 98));
     for I := 0 to AppsArr.Count - 1 do
     begin
@@ -888,10 +1112,10 @@ begin
         RolesStr := string.Join(', ', JsonArrayToArray(RolesArr))
       else
         RolesStr := 'admin, user';
-      Writeln(Format('%-14s %-24s %-10s %-5s %-26s %-16s', [AppId, AppName, Sandbox, NetStr, Cmd, RolesStr]));
+      Writeln(GFormat('%-14s %-24s %-10s %-5s %-26s %-16s', [AppId, AppName, Sandbox, NetStr, Cmd, RolesStr]));
     end;
     Writeln;
-    Writeln(Format('Total apps: %d', [AppsArr.Count]));
+    Writeln(GFormat('Total apps: %d', [AppsArr.Count]));
     Writeln;
   finally
     Root.Free;
@@ -921,7 +1145,7 @@ begin
     begin
       AppObj := AppsArr.Items[I] as TJSONObject;
       AppId := GetStr(AppObj, 'id');
-      if SameText(AppId, AAppId) then
+      if GSameTextASCII(AppId, AAppId) then
       begin
         Found := True;
         AppName := GetStr(AppObj, 'name');
@@ -950,23 +1174,23 @@ begin
           RolesStr := 'admin, user';
 
         Writeln('============================================================');
-        Writeln(Format(' App Details: %s (%s)', [AppName, AppId]));
+        Writeln(GFormat(' App Details: %s (%s)', [AppName, AppId]));
         Writeln('============================================================');
-        Writeln(Format('  Command:          %s', [Cmd]));
-        Writeln(Format('  Arguments:        %s', [ArgsStr]));
-        Writeln(Format('  Sandbox Mode:     %s', [Sandbox]));
-        Writeln(Format('  Working Dir:      %s', [WDir]));
-        Writeln(Format('  Network Access:   %s', [NetStr]));
-        Writeln(Format('  Allowed Roles:    %s', [RolesStr]));
-        Writeln(Format('  Terminal Window:  %d cols x %d rows', [ColsVal, RowsVal]));
-        Writeln(Format('  Environment:      %s', [EnvStr]));
+        Writeln(GFormat('  Command:          %s', [Cmd]));
+        Writeln(GFormat('  Arguments:        %s', [ArgsStr]));
+        Writeln(GFormat('  Sandbox Mode:     %s', [Sandbox]));
+        Writeln(GFormat('  Working Dir:      %s', [WDir]));
+        Writeln(GFormat('  Network Access:   %s', [NetStr]));
+        Writeln(GFormat('  Allowed Roles:    %s', [RolesStr]));
+        Writeln(GFormat('  Terminal Window:  %d cols x %d rows', [ColsVal, RowsVal]));
+        Writeln(GFormat('  Environment:      %s', [EnvStr]));
         Writeln('============================================================');
         Writeln;
         Break;
       end;
     end;
     if not Found then
-      Writeln(Format('[ERROR] App ''%s'' not found.', [AAppId]));
+      Writeln(GFormat('[ERROR] App ''%s'' not found.', [AAppId]));
   finally
     Root.Free;
   end;
@@ -983,7 +1207,7 @@ var
 begin
   if (AId = '') or (Pos(' ', AId) > 0) or (Pos('/', AId) > 0) or (Pos('\', AId) > 0) then
   begin
-    Writeln(Format('[ERROR] Invalid app ID ''%s''. App IDs cannot contain spaces or slashes.', [AId]));
+    Writeln(GFormat('[ERROR] Invalid app ID ''%s''. App IDs cannot contain spaces or slashes.', [AId]));
     Exit;
   end;
 
@@ -1008,7 +1232,7 @@ begin
     ExistingIdx := -1;
     for I := 0 to AppsArr.Count - 1 do
     begin
-      if SameText(GetStr(AppsArr.Items[I] as TJSONObject, 'id'), AId) then
+      if GSameTextASCII(GetStr(AppsArr.Items[I] as TJSONObject, 'id'), AId) then
       begin
         ExistingIdx := I;
         Break;
@@ -1019,18 +1243,18 @@ begin
     begin
       AppsArr.Remove(ExistingIdx).Free;
       AppsArr.AddElement(AppObj);
-      Writeln(Format('[OK] Updated existing app ''%s'' in %s', [AId, GetAppsPath]));
+      Writeln(GFormat('[OK] Updated existing app ''%s'' in %s', [AId, GetAppsPath]));
     end
     else
     begin
       AppsArr.AddElement(AppObj);
-      Writeln(Format('[OK] Added new app ''%s'' to %s', [AId, GetAppsPath]));
+      Writeln(GFormat('[OK] Added new app ''%s'' to %s', [AId, GetAppsPath]));
     end;
 
     SaveRootObject(GetAppsPath, Root);
 
     Writeln;
-    Writeln(Format('App ''%s'' (%s) successfully configured!', [AId, AName]));
+    Writeln(GFormat('App ''%s'' (%s) successfully configured!', [AId, AName]));
     Writeln('  Command: ', ACommand);
     Writeln('  Sandbox: ', ASandbox);
     Writeln('  Network: ', BoolToStr(ANetwork, True));
@@ -1057,7 +1281,7 @@ var
 begin
   if not IsValidIdentifier(AId) then
   begin
-    Writeln(Format('[ERROR] Invalid application identifier: %s', [AId]));
+    Writeln(GFormat('[ERROR] Invalid application identifier: %s', [AId]));
     ExitCode := 1;
     Exit;
   end;
@@ -1069,7 +1293,7 @@ begin
     for I := 0 to AppsArr.Count - 1 do
     begin
       AppObj := AppsArr.Items[I] as TJSONObject;
-      if SameText(GetStr(AppObj, 'id'), AId) then
+      if GSameTextASCII(GetStr(AppObj, 'id'), AId) then
       begin
         AppsArr.Remove(I).Free;
         Found := True;
@@ -1081,9 +1305,9 @@ begin
     begin
       SaveRootObject(GetAppsPath, Root);
       Writeln;
-      Writeln(Format('App ''%s'' deleted from configuration.', [AId]));
+      Writeln(GFormat('App ''%s'' deleted from configuration.', [AId]));
 
-      if FileExists(GetUsersPath) then
+      if GFileExists(GetUsersPath) then
       begin
         UsersArr := LoadUsersArray(GetUsersPath, UsersRoot);
         try
@@ -1096,7 +1320,7 @@ begin
             begin
               for K := UserAppsArr.Count - 1 downto 0 do
               begin
-                if SameText(UserAppsArr.Items[K].Value, AId) then
+                if GSameTextASCII(UserAppsArr.Items[K].Value, AId) then
                 begin
                   UserAppsArr.Remove(K).Free;
                   UsersModified := True;
@@ -1107,43 +1331,47 @@ begin
           if UsersModified then
           begin
             SaveRootObject(GetUsersPath, UsersRoot);
-            Writeln(Format('[OK] Removed app ''%s'' from user(s) in %s', [AId, GetUsersPath]));
+            Writeln(GFormat('[OK] Removed app ''%s'' from user(s) in %s', [AId, GetUsersPath]));
           end;
         finally
           UsersRoot.Free;
         end;
       end;
 
-      if TDirectory.Exists(GetExeDir) then
+      if GDirectoryExists(GetExeDir) then
       begin
-        Sandboxes := TDirectory.GetDirectories(GetExeDir, 'sandbox_*');
+        Sandboxes := GGetDirectories(GetExeDir, 'sandbox_*');
         for SDir in Sandboxes do
         begin
-          Shim := TPath.Combine(SDir, AId + '.cmd');
-          if TFile.Exists(Shim) then
+          Shim := GPathCombine(SDir, AId + '.cmd');
+          if GFileExists(Shim) then
           begin
             try
-              TFile.Delete(Shim);
-              Writeln(Format('[OK] Deleted app shim: %s', [Shim]));
+              GDeleteFile(Shim);
+              Writeln(GFormat('[OK] Deleted app shim: %s', [Shim]));
             except
             end;
           end;
-          SAppDir := TPath.Combine(SDir, 'apps\' + LowerId);
-          if TDirectory.Exists(SAppDir) then
+{$IFDEF LINUX}
+          SAppDir := GPathCombine(GPathCombine(SDir, 'apps'), LowerId);
+{$ELSE}
+          SAppDir := GPathCombine(SDir, 'apps\' + LowerId);
+{$ENDIF}
+          if GDirectoryExists(SAppDir) then
           begin
             try
-              TDirectory.Delete(SAppDir, True);
-              Writeln(Format('[OK] Deleted app sandbox directory: %s', [SAppDir]));
+              GDeleteDirectory(SAppDir, True);
+              Writeln(GFormat('[OK] Deleted app sandbox directory: %s', [SAppDir]));
             except
             end;
           end;
         end;
-        MasterAppDir := TPath.Combine(GetExeDir, 'apps\' + LowerId);
-        if TDirectory.Exists(MasterAppDir) then
+        MasterAppDir := GPathCombine(GetExeDir, 'apps\' + LowerId);
+        if GDirectoryExists(MasterAppDir) then
         begin
           try
-            TDirectory.Delete(MasterAppDir, True);
-            Writeln(Format('[OK] Deleted app directory: %s', [MasterAppDir]));
+            GDeleteDirectory(MasterAppDir, True);
+            Writeln(GFormat('[OK] Deleted app directory: %s', [MasterAppDir]));
           except
           end;
         end;
@@ -1153,7 +1381,7 @@ begin
     else
     begin
       Writeln;
-      Writeln(Format('[ERROR] App ''%s'' not found.', [AId]));
+      Writeln(GFormat('[ERROR] App ''%s'' not found.', [AId]));
       Writeln;
       ExitCode := 1;
     end;
@@ -1170,13 +1398,13 @@ begin
   Result := ADefault;
   for I := 1 to ParamCount do
   begin
-    Arg := ParamStr(I);
-    if SameText(Arg, '--' + AName) and (I < ParamCount) and (not ParamStr(I + 1).StartsWith('--')) then
+    Arg := GParamStr(I);
+    if GSameTextASCII(Arg, '--' + AName) and (I < ParamCount) and (not GParamStr(I + 1).StartsWith('--')) then
     begin
-      Result := ParamStr(I + 1);
+      Result := GParamStr(I + 1);
       Exit;
     end;
-    if StartsText('--' + AName + '=', Arg) then
+    if GStartsTextASCII('--' + AName + '=', Arg) then
     begin
       Result := Copy(Arg, Length(AName) + 4, MaxInt);
       Exit;
@@ -1189,7 +1417,7 @@ var
   I: Integer;
 begin
   for I := 1 to ParamCount do
-    if SameText(ParamStr(I), '--' + AName) then
+    if GSameTextASCII(GParamStr(I), '--' + AName) then
       Exit(True);
   Result := False;
 end;
@@ -1197,16 +1425,16 @@ end;
 function IsTlsFlag(const AArg: string; out AHasSeparateValue: Boolean): Boolean;
 begin
   AHasSeparateValue := False;
-  if SameText(AArg, '-tls') or SameText(AArg, '--tls') or SameText(AArg, '/tls') then
+  if GSameTextASCII(AArg, '-tls') or GSameTextASCII(AArg, '--tls') or GSameTextASCII(AArg, '/tls') then
   begin
     AHasSeparateValue := True;
     Exit(True);
   end;
-  Result := StartsText('-tls:', AArg) or StartsText('--tls:', AArg) or
-            StartsText('-tls=', AArg) or StartsText('--tls=', AArg) or
-            StartsText('/tls:', AArg) or StartsText('/tls=', AArg) or
-            SameText(AArg, '--tpopenssl') or SameText(AArg, '-tpopenssl') or
-            SameText(AArg, '--tpschannel') or SameText(AArg, '-tpschannel');
+  Result := GStartsTextASCII('-tls:', AArg) or GStartsTextASCII('--tls:', AArg) or
+            GStartsTextASCII('-tls=', AArg) or GStartsTextASCII('--tls=', AArg) or
+            GStartsTextASCII('/tls:', AArg) or GStartsTextASCII('/tls=', AArg) or
+            GSameTextASCII(AArg, '--tpopenssl') or GSameTextASCII(AArg, '-tpopenssl') or
+            GSameTextASCII(AArg, '--tpschannel') or GSameTextASCII(AArg, '-tpschannel');
 end;
 
 function GetPositionalArg(AIndex: Integer): string;
@@ -1221,7 +1449,7 @@ begin
   I := 1;
   while I <= ParamCount do
   begin
-    Arg := ParamStr(I);
+    Arg := GParamStr(I);
     if IsTlsFlag(Arg, HasSep) then
     begin
       if HasSep then
@@ -1229,14 +1457,14 @@ begin
     end
     else if Arg.StartsWith('--') then
     begin
-      if not (SameText(Arg, '--network') or SameText(Arg, '--no-network') or
-              SameText(Arg, '--allow-job-only') or SameText(Arg, '--no-job-only') or
-              SameText(Arg, '--full-disk') or SameText(Arg, '--no-full-disk') or
-              SameText(Arg, '--powershell-outside-sandbox') or SameText(Arg, '--no-powershell-outside-sandbox') or
-              SameText(Arg, '--powershell-access-everywhere') or SameText(Arg, '--no-powershell-access-everywhere') or
-              SameText(Arg, '--upload') or SameText(Arg, '--no-upload') or
-              SameText(Arg, '--download') or SameText(Arg, '--no-download') or
-              SameText(Arg, '--force')) then
+      if not (GSameTextASCII(Arg, '--network') or GSameTextASCII(Arg, '--no-network') or
+              GSameTextASCII(Arg, '--allow-job-only') or GSameTextASCII(Arg, '--no-job-only') or
+              GSameTextASCII(Arg, '--full-disk') or GSameTextASCII(Arg, '--no-full-disk') or
+              GSameTextASCII(Arg, '--powershell-outside-sandbox') or GSameTextASCII(Arg, '--no-powershell-outside-sandbox') or
+              GSameTextASCII(Arg, '--powershell-access-everywhere') or GSameTextASCII(Arg, '--no-powershell-access-everywhere') or
+              GSameTextASCII(Arg, '--upload') or GSameTextASCII(Arg, '--no-upload') or
+              GSameTextASCII(Arg, '--download') or GSameTextASCII(Arg, '--no-download') or
+              GSameTextASCII(Arg, '--force')) then
       begin
         if not Arg.Contains('=') then
           Inc(I);
@@ -1279,7 +1507,7 @@ begin
     for I := 0 to UsersArr.Count - 1 do
     begin
       UserObj := UsersArr.Items[I] as TJSONObject;
-      if SameText(GetStr(UserObj, 'username'), Username) then
+      if GSameTextASCII(GetStr(UserObj, 'username'), Username) then
       begin
         Found := True;
         RoleVal := GetOptionValue('role');
@@ -1296,7 +1524,7 @@ begin
         begin
           if UserObj.Values['clientCertificate'] <> nil then
             UserObj.RemovePair('clientCertificate').Free;
-          if not SameText(CertVal, 'none') and not SameText(CertVal, 'clear') then
+          if not GSameTextASCII(CertVal, 'none') and not GSameTextASCII(CertVal, 'clear') then
             UserObj.AddPair('clientCertificate', CertVal);
         end;
 
@@ -1305,7 +1533,7 @@ begin
         begin
           UserObj.RemovePair('sandbox').Free;
           UserObj.AddPair('sandbox', SandboxVal);
-          TDirectory.CreateDirectory(TPath.Combine(GetExeDir, SandboxVal));
+          GForceDirectories(GPathCombine(GetExeDir, SandboxVal));
         end;
 
         AppsVal := GetOptionValue('apps');
@@ -1386,7 +1614,7 @@ begin
           if UpVal <> '' then
           begin
             GrantsObj.RemovePair('upload').Free;
-            GrantsObj.AddPair('upload', TJSONBool.Create(SameText(UpVal, 'true') or SameText(UpVal, '1') or SameText(UpVal, 'yes')));
+            GrantsObj.AddPair('upload', TJSONBool.Create(GSameTextASCII(UpVal, 'true') or GSameTextASCII(UpVal, '1') or GSameTextASCII(UpVal, 'yes')));
           end;
         end;
 
@@ -1406,7 +1634,7 @@ begin
           if DownVal <> '' then
           begin
             GrantsObj.RemovePair('download').Free;
-            GrantsObj.AddPair('download', TJSONBool.Create(SameText(DownVal, 'true') or SameText(DownVal, '1') or SameText(DownVal, 'yes')));
+            GrantsObj.AddPair('download', TJSONBool.Create(GSameTextASCII(DownVal, 'true') or GSameTextASCII(DownVal, '1') or GSameTextASCII(DownVal, 'yes')));
           end;
         end;
 
@@ -1431,13 +1659,13 @@ begin
     begin
       SaveRootObject(GetUsersPath, Root);
       Writeln;
-      Writeln(Format('User ''%s'' parameters successfully updated!', [Username]));
+      Writeln(GFormat('User ''%s'' parameters successfully updated!', [Username]));
       Writeln;
     end
     else
     begin
       Writeln;
-      Writeln(Format('[ERROR] User ''%s'' not found.', [Username]));
+      Writeln(GFormat('[ERROR] User ''%s'' not found.', [Username]));
       Writeln;
     end;
   finally
@@ -1459,20 +1687,20 @@ begin
     for I := 0 to UsersArr.Count - 1 do
     begin
       UserObj := UsersArr.Items[I] as TJSONObject;
-      if SameText(GetStr(UserObj, 'username'), AUsername) then
+      if GSameTextASCII(GetStr(UserObj, 'username'), AUsername) then
       begin
         Found := True;
         if UserObj.Values['clientCertificate'] <> nil then
           UserObj.RemovePair('clientCertificate').Free;
-        if (ACertFileOrThumb <> '') and not SameText(ACertFileOrThumb, 'none') and not SameText(ACertFileOrThumb, 'clear') then
+        if (ACertFileOrThumb <> '') and not GSameTextASCII(ACertFileOrThumb, 'none') and not GSameTextASCII(ACertFileOrThumb, 'clear') then
           UserObj.AddPair('clientCertificate', ACertFileOrThumb);
         SaveRootObject(GetUsersPath, Root);
-        Writeln(Format('[OK] Successfully bound client certificate ''%s'' to user ''%s''.', [ACertFileOrThumb, AUsername]));
+        Writeln(GFormat('[OK] Successfully bound client certificate ''%s'' to user ''%s''.', [ACertFileOrThumb, AUsername]));
         Break;
       end;
     end;
     if not Found then
-      Writeln(Format('[ERROR] User ''%s'' not found.', [AUsername]));
+      Writeln(GFormat('[ERROR] User ''%s'' not found.', [AUsername]));
   finally
     Root.Free;
   end;
@@ -1501,7 +1729,7 @@ begin
     for I := 0 to AppsArr.Count - 1 do
     begin
       AppObj := AppsArr.Items[I] as TJSONObject;
-      if SameText(GetStr(AppObj, 'id'), AppId) then
+      if GSameTextASCII(GetStr(AppObj, 'id'), AppId) then
       begin
         Found := True;
         NameVal := GetOptionValue('name');
@@ -1529,14 +1757,14 @@ begin
         if ColsVal <> '' then
         begin
           AppObj.RemovePair('cols').Free;
-          AppObj.AddPair('cols', TJSONNumber.Create(StrToIntDef(ColsVal, 120)));
+          AppObj.AddPair('cols', TJSONNumber.Create(GStrToIntDef(ColsVal, 120)));
         end;
 
         RowsVal := GetOptionValue('rows');
         if RowsVal <> '' then
         begin
           AppObj.RemovePair('rows').Free;
-          AppObj.AddPair('rows', TJSONNumber.Create(StrToIntDef(RowsVal, 30)));
+          AppObj.AddPair('rows', TJSONNumber.Create(GStrToIntDef(RowsVal, 30)));
         end;
 
         if HasFlag('network') then
@@ -1592,13 +1820,13 @@ begin
     begin
       SaveRootObject(GetAppsPath, Root);
       Writeln;
-      Writeln(Format('App ''%s'' parameters successfully updated!', [AppId]));
+      Writeln(GFormat('App ''%s'' parameters successfully updated!', [AppId]));
       Writeln;
     end
     else
     begin
       Writeln;
-      Writeln(Format('[ERROR] App ''%s'' not found.', [AppId]));
+      Writeln(GFormat('[ERROR] App ''%s'' not found.', [AppId]));
       Writeln;
     end;
   finally
@@ -1613,11 +1841,11 @@ var
   Skip: Boolean;
   I: Integer;
 begin
-  if not TDirectory.Exists(ASrcDir) then Exit;
-  if not TDirectory.Exists(ADstDir) then
-    TDirectory.CreateDirectory(ADstDir);
+  if not GDirectoryExists(ASrcDir) then Exit;
+  if not GDirectoryExists(ADstDir) then
+    GForceDirectories(ADstDir);
 
-  Files := TDirectory.GetFiles(ASrcDir);
+  Files := GGetFiles(ASrcDir);
   for F in Files do
   begin
     Skip := False;
@@ -1634,15 +1862,15 @@ begin
     end;
     if not Skip then
     begin
-      DstFile := TPath.Combine(ADstDir, ExtractFileName(F));
+      DstFile := GPathCombine(ADstDir, ExtractFileName(F));
       try
-        TFile.Copy(F, DstFile, True);
+        GCopyFile(F, DstFile, True);
       except
       end;
     end;
   end;
 
-  Dirs := TDirectory.GetDirectories(ASrcDir);
+  Dirs := GGetDirectories(ASrcDir);
   for D in Dirs do
   begin
     Skip := False;
@@ -1659,13 +1887,14 @@ begin
     end;
     if not Skip then
     begin
-      DstSubDir := TPath.Combine(ADstDir, ExtractFileName(D));
+      DstSubDir := GPathCombine(ADstDir, ExtractFileName(D));
       CopyDirTree(D, DstSubDir, AExcludeSubstrings);
     end;
   end;
 end;
 
 function RunIcaclsGrant(const APath, ASidGrant: string): Boolean;
+{$IFDEF MSWINDOWS}
 var
   SI: TStartupInfo;
   PI: TProcessInformation;
@@ -1674,12 +1903,13 @@ var
   ExitCode: DWORD;
 begin
   Result := False;
-  if not TDirectory.Exists(APath) and not TFile.Exists(APath) then Exit;
+  if not GDirectoryExists(APath) and not GFileExists(APath) then
+    Exit;
   FillChar(SI, SizeOf(SI), 0);
   SI.cb := SizeOf(SI);
   SI.dwFlags := STARTF_USESHOWWINDOW;
   SI.wShowWindow := SW_HIDE;
-  CmdLine := Format('icacls "%s" /grant %s /T /Q', [APath, ASidGrant]);
+  CmdLine := GFormat('icacls "%s" /grant %s /T /Q', [APath, ASidGrant]);
   UniqueString(CmdLine);
   if CreateProcess(nil, PChar(CmdLine), nil, nil, False, CREATE_NO_WINDOW, nil, nil, SI, PI) then
   begin
@@ -1688,7 +1918,7 @@ begin
     begin
       TerminateProcess(PI.hProcess, 1);
       WaitForSingleObject(PI.hProcess, 2000);
-      Writeln(Format('[WARN] icacls timed out after 15s on "%s"', [APath]));
+      Writeln(GFormat('[WARN] icacls timed out after 15s on "%s"', [APath]));
     end
     else
     begin
@@ -1696,7 +1926,7 @@ begin
       if GetExitCodeProcess(PI.hProcess, ExitCode) then
       begin
         if ExitCode <> 0 then
-          Writeln(Format('[WARN] icacls failed with exit code %d on "%s"', [ExitCode, APath]))
+          Writeln(GFormat('[WARN] icacls failed with exit code %d on "%s"', [ExitCode, APath]))
         else
           Result := True;
       end;
@@ -1705,6 +1935,11 @@ begin
     CloseHandle(PI.hThread);
   end;
 end;
+{$ELSE}
+begin
+  Result := True;
+end;
+{$ENDIF}
 
 procedure EnsureDefaultAppsJson(const AFilePath: string);
 var
@@ -1713,7 +1948,7 @@ var
   App: TJSONObject;
   ArgsArr, EnvArr, RolesArr: TJSONArray;
 begin
-  if TFile.Exists(AFilePath) then Exit;
+  if GFileExists(AFilePath) then Exit;
 
   Root := TJSONObject.Create;
   try
@@ -1771,7 +2006,7 @@ begin
     AppsArr.AddElement(App);
 
     Root.AddPair('apps', AppsArr);
-    TFile.WriteAllText(AFilePath, Root.Format(2) + sLineBreak, TEncoding.UTF8);
+    GWriteAllTextUtf8(AFilePath, Root.Format(2) + sLineBreak);
   finally
     Root.Free;
   end;
@@ -1783,7 +2018,7 @@ var
   UsersArr, AdminApps, Usr1Apps, RArr, WArr: TJSONArray;
   AdminSalt, Usr1Salt: string;
 begin
-  if TFile.Exists(AFilePath) then Exit;
+  if GFileExists(AFilePath) then Exit;
 
   Root := TJSONObject.Create;
   try
@@ -1854,13 +2089,14 @@ begin
     UsersArr.AddElement(Usr1Obj);
 
     Root.AddPair('users', UsersArr);
-    TFile.WriteAllText(AFilePath, Root.Format(2) + sLineBreak, TEncoding.UTF8);
+    GWriteAllTextUtf8(AFilePath, Root.Format(2) + sLineBreak);
   finally
     Root.Free;
   end;
 end;
 
 function ResolveSystemPathExecutable(const AExeName: string): string;
+{$IFDEF MSWINDOWS}
 var
   SBuf: array[0..MAX_PATH] of Char;
   SFPart: PChar;
@@ -1869,6 +2105,11 @@ begin
   if SearchPath(nil, PChar(AExeName), nil, MAX_PATH, SBuf, SFPart) > 0 then
     Result := PChar(@SBuf[0]);
 end;
+{$ELSE}
+begin
+  Result := FileSearch(AExeName, GetEnvironmentVariable('PATH'));
+end;
+{$ENDIF}
 
 procedure InitializeEnvironment(const ATargetDir: string = '');
 var
@@ -1877,60 +2118,60 @@ var
   DllIdx: Integer;
 begin
   if ATargetDir <> '' then
-    BaseDir := TPath.GetFullPath(ATargetDir)
+    BaseDir := GGetFullPath(ATargetDir)
   else
     BaseDir := GetExeDir;
 
   Writeln('=== Initializing GTermBox Environment in: ', BaseDir, ' ===');
-  TDirectory.CreateDirectory(BaseDir);
+  GForceDirectories(BaseDir);
 
-  TDirectory.CreateDirectory(TPath.Combine(BaseDir, 'web'));
-  TDirectory.CreateDirectory(TPath.Combine(BaseDir, 'Log'));
-  TDirectory.CreateDirectory(TPath.Combine(BaseDir, 'trusted_clients'));
-  TDirectory.CreateDirectory(TPath.Combine(BaseDir, 'client_keys'));
+  GForceDirectories(GPathCombine(BaseDir, 'web'));
+  GForceDirectories(GPathCombine(BaseDir, 'Log'));
+  GForceDirectories(GPathCombine(BaseDir, 'trusted_clients'));
+  GForceDirectories(GPathCombine(BaseDir, 'client_keys'));
 
-  SDir := TPath.Combine(BaseDir, 'sandbox_admin');
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'AppData'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'Documents'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'tmp'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile\local'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile\PluginsData'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile\local\PluginsData'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile\Menus'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile\Macros\scripts'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'apps'));
+  SDir := GPathCombine(BaseDir, 'sandbox_admin');
+  GForceDirectories(GPathCombine(SDir, 'AppData'));
+  GForceDirectories(GPathCombine(SDir, 'Documents'));
+  GForceDirectories(GPathCombine(SDir, 'tmp'));
+  GForceDirectories(GPathCombine(SDir, 'profile'));
+  GForceDirectories(GPathCombine(SDir, 'profile\local'));
+  GForceDirectories(GPathCombine(SDir, 'profile\PluginsData'));
+  GForceDirectories(GPathCombine(SDir, 'profile\local\PluginsData'));
+  GForceDirectories(GPathCombine(SDir, 'profile\Menus'));
+  GForceDirectories(GPathCombine(SDir, 'profile\Macros\scripts'));
+  GForceDirectories(GPathCombine(SDir, 'apps'));
   GrantSandboxPermissions(SDir);
 
-  SDir := TPath.Combine(BaseDir, 'sandbox_usr1');
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'AppData'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'Documents'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'tmp'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile\local'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile\PluginsData'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile\local\PluginsData'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile\Menus'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'profile\Macros\scripts'));
-  TDirectory.CreateDirectory(TPath.Combine(SDir, 'apps'));
+  SDir := GPathCombine(BaseDir, 'sandbox_usr1');
+  GForceDirectories(GPathCombine(SDir, 'AppData'));
+  GForceDirectories(GPathCombine(SDir, 'Documents'));
+  GForceDirectories(GPathCombine(SDir, 'tmp'));
+  GForceDirectories(GPathCombine(SDir, 'profile'));
+  GForceDirectories(GPathCombine(SDir, 'profile\local'));
+  GForceDirectories(GPathCombine(SDir, 'profile\PluginsData'));
+  GForceDirectories(GPathCombine(SDir, 'profile\local\PluginsData'));
+  GForceDirectories(GPathCombine(SDir, 'profile\Menus'));
+  GForceDirectories(GPathCombine(SDir, 'profile\Macros\scripts'));
+  GForceDirectories(GPathCombine(SDir, 'apps'));
   GrantSandboxPermissions(SDir);
 
-  if not TFile.Exists(TPath.Combine(BaseDir, 'web\index.html')) then
+  if not GFileExists(GPathCombine(BaseDir, 'web\index.html')) then
   begin
-    SourceWeb := TPath.Combine(GetExeDir, 'web');
-    if TFile.Exists(TPath.Combine(SourceWeb, 'index.html')) and not SameText(SourceWeb, TPath.Combine(BaseDir, 'web')) then
+    SourceWeb := GPathCombine(GetExeDir, 'web');
+    if GFileExists(GPathCombine(SourceWeb, 'index.html')) and not GSameTextASCII(SourceWeb, GPathCombine(BaseDir, 'web')) then
     begin
-      CopyDirTree(SourceWeb, TPath.Combine(BaseDir, 'web'));
+      CopyDirTree(SourceWeb, GPathCombine(BaseDir, 'web'));
       Writeln('[OK] Deployed web assets from: ', SourceWeb);
     end;
   end;
 
-  if not TFile.Exists(TPath.Combine(BaseDir, 'msquic.dll')) then
+  if not GFileExists(GPathCombine(BaseDir, 'msquic.dll')) then
   begin
-    SourceDll := TPath.Combine(GetExeDir, 'msquic.dll');
-    if TFile.Exists(SourceDll) and not SameText(SourceDll, TPath.Combine(BaseDir, 'msquic.dll')) then
+    SourceDll := GPathCombine(GetExeDir, 'msquic.dll');
+    if GFileExists(SourceDll) and not GSameTextASCII(SourceDll, GPathCombine(BaseDir, 'msquic.dll')) then
     begin
-      TFile.Copy(SourceDll, TPath.Combine(BaseDir, 'msquic.dll'), True);
+      GCopyFile(SourceDll, GPathCombine(BaseDir, 'msquic.dll'), True);
       Writeln('[OK] Copied msquic.dll');
     end;
   end;
@@ -1941,33 +2182,33 @@ begin
   RuntimeDlls[3] := 'msquicSSL.dll';
   for DllIdx := 0 to High(RuntimeDlls) do
   begin
-    if not TFile.Exists(TPath.Combine(BaseDir, RuntimeDlls[DllIdx])) then
+    if not GFileExists(GPathCombine(BaseDir, RuntimeDlls[DllIdx])) then
     begin
-      SourceDll := TPath.Combine(GetExeDir, RuntimeDlls[DllIdx]);
-      if TFile.Exists(SourceDll) and not SameText(SourceDll, TPath.Combine(BaseDir, RuntimeDlls[DllIdx])) then
+      SourceDll := GPathCombine(GetExeDir, RuntimeDlls[DllIdx]);
+      if GFileExists(SourceDll) and not GSameTextASCII(SourceDll, GPathCombine(BaseDir, RuntimeDlls[DllIdx])) then
       begin
-        TFile.Copy(SourceDll, TPath.Combine(BaseDir, RuntimeDlls[DllIdx]), True);
+        GCopyFile(SourceDll, GPathCombine(BaseDir, RuntimeDlls[DllIdx]), True);
         Writeln('[OK] Copied ', RuntimeDlls[DllIdx]);
       end;
     end;
   end;
 
-  EnsureDefaultAppsJson(TPath.Combine(BaseDir, 'apps.json'));
-  EnsureDefaultUsersJson(TPath.Combine(BaseDir, 'users.json'));
+  EnsureDefaultAppsJson(GPathCombine(BaseDir, 'apps.json'));
+  EnsureDefaultUsersJson(GPathCombine(BaseDir, 'users.json'));
 
-  if not RunIcaclsGrant(TPath.Combine(BaseDir, 'web'), '*S-1-15-2-1:(OI)(CI)RX') then
+  if not RunIcaclsGrant(GPathCombine(BaseDir, 'web'), '*S-1-15-2-1:(OI)(CI)RX') then
     Writeln('[WARN] Failed to set permissions on web assets.');
-  if TDirectory.Exists(TPath.Combine(BaseDir, 'Python')) then
-    if not RunIcaclsGrant(TPath.Combine(BaseDir, 'Python'), '*S-1-15-2-1:(OI)(CI)RX') then
+  if GDirectoryExists(GPathCombine(BaseDir, 'Python')) then
+    if not RunIcaclsGrant(GPathCombine(BaseDir, 'Python'), '*S-1-15-2-1:(OI)(CI)RX') then
       Writeln('[WARN] Failed to set permissions on Python folder.');
-  if TDirectory.Exists(TPath.Combine(BaseDir, 'PyTui')) then
-    if not RunIcaclsGrant(TPath.Combine(BaseDir, 'PyTui'), '*S-1-15-2-1:(OI)(CI)RX') then
+  if GDirectoryExists(GPathCombine(BaseDir, 'PyTui')) then
+    if not RunIcaclsGrant(GPathCombine(BaseDir, 'PyTui'), '*S-1-15-2-1:(OI)(CI)RX') then
       Writeln('[WARN] Failed to set permissions on PyTui folder.');
-  if TDirectory.Exists(TPath.Combine(BaseDir, 'Far')) then
-    if not RunIcaclsGrant(TPath.Combine(BaseDir, 'Far'), '*S-1-15-2-1:(OI)(CI)RX') then
+  if GDirectoryExists(GPathCombine(BaseDir, 'Far')) then
+    if not RunIcaclsGrant(GPathCombine(BaseDir, 'Far'), '*S-1-15-2-1:(OI)(CI)RX') then
       Writeln('[WARN] Failed to set permissions on Far folder.');
-  if TDirectory.Exists(TPath.Combine(BaseDir, 'Edit')) then
-    if not RunIcaclsGrant(TPath.Combine(BaseDir, 'Edit'), '*S-1-15-2-1:(OI)(CI)RX') then
+  if GDirectoryExists(GPathCombine(BaseDir, 'Edit')) then
+    if not RunIcaclsGrant(GPathCombine(BaseDir, 'Edit'), '*S-1-15-2-1:(OI)(CI)RX') then
       Writeln('[WARN] Failed to set permissions on Edit folder.');
 
   Writeln('=== GTermBox environment initialization complete! ===');
@@ -2111,12 +2352,12 @@ begin
       Readln(UploadChoice);
       Write('Enable file download from sandbox? [Y/n, default: y]: ');
       Readln(DownloadChoice);
-      Write('Allow PowerShell access outside sandbox? [y/N, default: ' + IfThen(RoleChoice = 'admin', 'y', 'n') + ']: ');
+      Write('Allow PowerShell access outside sandbox? [y/N, default: ' + GIfThenStr(RoleChoice = 'admin', 'y', 'n') + ']: ');
       Readln(PsChoice);
       AddUser(UName, Pwd, SplitComma(AppsInput), Trim(SandboxInput), RoleChoice,
-        not SameText(Trim(NetChoice), 'n'), False, SameText(Trim(FullDiskChoice), 'y'), nil, nil,
-        not SameText(Trim(UploadChoice), 'n'), not SameText(Trim(DownloadChoice), 'n'),
-        SameText(Trim(PsChoice), 'y') or ((Trim(PsChoice) = '') and (RoleChoice = 'admin')));
+        not GSameTextASCII(Trim(NetChoice), 'n'), False, GSameTextASCII(Trim(FullDiskChoice), 'y'), nil, nil,
+        not GSameTextASCII(Trim(UploadChoice), 'n'), not GSameTextASCII(Trim(DownloadChoice), 'n'),
+        GSameTextASCII(Trim(PsChoice), 'y') or ((Trim(PsChoice) = '') and (RoleChoice = 'admin')));
     end
     else if Choice = '3' then
     begin
@@ -2154,7 +2395,7 @@ begin
         for J := 0 to UUsersArr.Count - 1 do
         begin
           ExistingUser := UUsersArr.Items[J] as TJSONObject;
-          if SameText(GetStr(ExistingUser, 'username'), UName) then
+          if GSameTextASCII(GetStr(ExistingUser, 'username'), UName) then
           begin
             UserFound := True;
             if Trim(RoleChoice) <> '' then
@@ -2166,8 +2407,8 @@ begin
             begin
               ExistingUser.RemovePair('sandbox').Free;
               ExistingUser.AddPair('sandbox', Trim(SandboxInput));
-              TDirectory.CreateDirectory(TPath.Combine(GetExeDir, Trim(SandboxInput)));
-              GrantSandboxPermissions(TPath.Combine(GetExeDir, Trim(SandboxInput)));
+              GForceDirectories(GPathCombine(GetExeDir, Trim(SandboxInput)));
+              GrantSandboxPermissions(GPathCombine(GetExeDir, Trim(SandboxInput)));
             end;
             if Trim(AppsInput) <> '' then
             begin
@@ -2180,64 +2421,64 @@ begin
               GObj := TJSONObject.Create;
               ExistingUser.AddPair('grants', GObj);
             end;
-            if SameText(Trim(NetChoice), 'y') then
+            if GSameTextASCII(Trim(NetChoice), 'y') then
             begin
               GObj.RemovePair('network').Free;
               GObj.AddPair('network', TJSONBool.Create(True));
             end
-            else if SameText(Trim(NetChoice), 'n') then
+            else if GSameTextASCII(Trim(NetChoice), 'n') then
             begin
               GObj.RemovePair('network').Free;
               GObj.AddPair('network', TJSONBool.Create(False));
             end;
-            if SameText(Trim(JobChoice), 'y') then
+            if GSameTextASCII(Trim(JobChoice), 'y') then
             begin
               GObj.RemovePair('allowJobOnly').Free;
               GObj.AddPair('allowJobOnly', TJSONBool.Create(True));
             end
-            else if SameText(Trim(JobChoice), 'n') then
+            else if GSameTextASCII(Trim(JobChoice), 'n') then
             begin
               GObj.RemovePair('allowJobOnly').Free;
               GObj.AddPair('allowJobOnly', TJSONBool.Create(False));
             end;
-            if SameText(Trim(FullDiskChoice), 'y') then
+            if GSameTextASCII(Trim(FullDiskChoice), 'y') then
             begin
               GObj.RemovePair('fullDiskAccess').Free;
               GObj.AddPair('fullDiskAccess', TJSONBool.Create(True));
             end
-            else if SameText(Trim(FullDiskChoice), 'n') then
+            else if GSameTextASCII(Trim(FullDiskChoice), 'n') then
             begin
               GObj.RemovePair('fullDiskAccess').Free;
               GObj.AddPair('fullDiskAccess', TJSONBool.Create(False));
             end;
-            if SameText(Trim(UploadChoice), 'y') then
+            if GSameTextASCII(Trim(UploadChoice), 'y') then
             begin
               GObj.RemovePair('upload').Free;
               GObj.AddPair('upload', TJSONBool.Create(True));
             end
-            else if SameText(Trim(UploadChoice), 'n') then
+            else if GSameTextASCII(Trim(UploadChoice), 'n') then
             begin
               GObj.RemovePair('upload').Free;
               GObj.AddPair('upload', TJSONBool.Create(False));
             end;
-            if SameText(Trim(DownloadChoice), 'y') then
+            if GSameTextASCII(Trim(DownloadChoice), 'y') then
             begin
               GObj.RemovePair('download').Free;
               GObj.AddPair('download', TJSONBool.Create(True));
             end
-            else if SameText(Trim(DownloadChoice), 'n') then
+            else if GSameTextASCII(Trim(DownloadChoice), 'n') then
             begin
               GObj.RemovePair('download').Free;
               GObj.AddPair('download', TJSONBool.Create(False));
             end;
-            if SameText(Trim(PsChoice), 'y') then
+            if GSameTextASCII(Trim(PsChoice), 'y') then
             begin
               GObj.RemovePair('powershellAccessEverywhere').Free;
               GObj.RemovePair('powershellOutsideSandbox').Free;
               GObj.AddPair('powershellAccessEverywhere', TJSONBool.Create(True));
               GObj.AddPair('powershellOutsideSandbox', TJSONBool.Create(True));
             end
-            else if SameText(Trim(PsChoice), 'n') then
+            else if GSameTextASCII(Trim(PsChoice), 'n') then
             begin
               GObj.RemovePair('powershellAccessEverywhere').Free;
               GObj.RemovePair('powershellOutsideSandbox').Free;
@@ -2283,7 +2524,7 @@ begin
       Readln(UName);
       Write('Are you sure you want to delete user ''' + Trim(UName) + '''? (y/N): ');
       Readln(Confirm);
-      if SameText(Trim(Confirm), 'y') then
+      if GSameTextASCII(Trim(Confirm), 'y') then
         DeleteUser(Trim(UName));
     end
     else if Choice = '6' then
@@ -2314,7 +2555,7 @@ begin
       Readln(RolesInput);
       if Trim(RolesInput) = '' then RolesInput := 'admin,user';
       AddApp(Trim(AppId), Trim(AppName), Trim(Cmd), nil, '', ['TERM=xterm-256color', 'COLORTERM=truecolor'],
-        120, 30, Trim(SandboxMode), SameText(Trim(NetChoice), 'y'), nil, nil, SplitComma(RolesInput));
+        120, 30, Trim(SandboxMode), GSameTextASCII(Trim(NetChoice), 'y'), nil, nil, SplitComma(RolesInput));
     end
     else if Choice = '9' then
     begin
@@ -2338,7 +2579,7 @@ begin
         for J := 0 to RAppsArr.Count - 1 do
         begin
           ExistingApp := RAppsArr.Items[J] as TJSONObject;
-          if SameText(GetStr(ExistingApp, 'id'), Trim(AppId)) then
+          if GSameTextASCII(GetStr(ExistingApp, 'id'), Trim(AppId)) then
           begin
             AppFound := True;
             if Trim(AppName) <> '' then
@@ -2356,12 +2597,12 @@ begin
               ExistingApp.RemovePair('sandbox').Free;
               ExistingApp.AddPair('sandbox', Trim(SandboxMode));
             end;
-            if SameText(Trim(NetChoice), 'y') then
+            if GSameTextASCII(Trim(NetChoice), 'y') then
             begin
               ExistingApp.RemovePair('network').Free;
               ExistingApp.AddPair('network', TJSONBool.Create(True));
             end
-            else if SameText(Trim(NetChoice), 'n') then
+            else if GSameTextASCII(Trim(NetChoice), 'n') then
             begin
               ExistingApp.RemovePair('network').Free;
               ExistingApp.AddPair('network', TJSONBool.Create(False));
@@ -2391,7 +2632,7 @@ begin
       Readln(AppId);
       Write('Are you sure you want to delete app ''' + Trim(AppId) + '''? (y/N): ');
       Readln(Confirm);
-      if SameText(Trim(Confirm), 'y') then
+      if GSameTextASCII(Trim(Confirm), 'y') then
         DeleteApp(Trim(AppId));
     end
     else if Choice = '11' then
@@ -2428,14 +2669,14 @@ begin
     CmdIdx := 1;
     while CmdIdx <= ParamCount do
     begin
-      if IsTlsFlag(ParamStr(CmdIdx), HasTlsSep) then
+      if IsTlsFlag(GParamStr(CmdIdx), HasTlsSep) then
       begin
         if HasTlsSep then
           Inc(CmdIdx);
       end
       else
       begin
-        Cmd := LowerCase(ParamStr(CmdIdx));
+        Cmd := LowerCase(GParamStr(CmdIdx));
         Break;
       end;
       Inc(CmdIdx);
@@ -2479,7 +2720,7 @@ begin
       begin
         UpOpt := GetOptionValue('upload');
         if UpOpt <> '' then
-          UploadFlag := SameText(UpOpt, 'true') or SameText(UpOpt, '1') or SameText(UpOpt, 'yes');
+          UploadFlag := GSameTextASCII(UpOpt, 'true') or GSameTextASCII(UpOpt, '1') or GSameTextASCII(UpOpt, 'yes');
       end;
 
       DownloadFlag := True;
@@ -2491,10 +2732,10 @@ begin
       begin
         DownOpt := GetOptionValue('download');
         if DownOpt <> '' then
-          DownloadFlag := SameText(DownOpt, 'true') or SameText(DownOpt, '1') or SameText(DownOpt, 'yes');
+          DownloadFlag := GSameTextASCII(DownOpt, 'true') or GSameTextASCII(DownOpt, '1') or GSameTextASCII(DownOpt, 'yes');
       end;
 
-      PsEverywhereFlag := SameText(RolesStr, 'admin') or HasFlag('admin') or HasFlag('powershell-outside-sandbox') or HasFlag('powershell-access-everywhere');
+      PsEverywhereFlag := GSameTextASCII(RolesStr, 'admin') or HasFlag('admin') or HasFlag('powershell-outside-sandbox') or HasFlag('powershell-access-everywhere');
       if HasFlag('no-powershell-outside-sandbox') or HasFlag('no-powershell-access-everywhere') then
         PsEverywhereFlag := False;
 
@@ -2564,7 +2805,7 @@ begin
       RolesStr := GetOptionValue('roles', 'admin,user');
       NetFlag := HasFlag('network');
       AddApp(AppId, AppName, ExecCmd, SplitComma(ArgsStr), WDirStr, SplitComma(EnvStr),
-        StrToIntDef(ColsStr, 120), StrToIntDef(RowsStr, 30), SandboxStr, NetFlag,
+        GStrToIntDef(ColsStr, 120), GStrToIntDef(RowsStr, 30), SandboxStr, NetFlag,
         SplitComma(ReadStr), SplitComma(WriteStr), SplitComma(RolesStr));
     end
     else if Cmd = 'edit-app' then
@@ -2586,7 +2827,7 @@ begin
     end
     else
     begin
-      Writeln(Format('[ERROR] Unknown command ''%s''.', [Cmd]));
+      Writeln(GFormat('[ERROR] Unknown command ''%s''.', [Cmd]));
       Writeln('Type ''ManageUsers help'' to see available commands and options.');
     end;
   except

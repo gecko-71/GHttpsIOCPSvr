@@ -24,16 +24,18 @@
 
 unit MsQuic.ApiTable;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 {$ALIGN 8}
 {$MINENUMSIZE 4}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows, MsQuic.Types;
+{$ELSE}
+  MsQuic.Types;
+{$ENDIF}
 
 type
 

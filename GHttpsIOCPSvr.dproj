@@ -113,50 +113,16 @@
         <DelphiCompile Include="$(MainSource)">
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
+        <DCCReference Include="src\GPlatformCompat.pas"/>
         <DCCReference Include="src\GLogger.pas"/>
         <DCCReference Include="src\GWebSocket.pas"/>
         <DCCReference Include="src\GHttpsServerIOCP.pas"/>
-        <DCCReference Include="src\GHttpsServerTypes.pas"/>
-        <DCCReference Include="src\GSchannelTlsManager.pas"/>
-        <DCCReference Include="src\GOpenSslApi.pas"/>
-        <DCCReference Include="src\GOpenSslTlsEngine.pas"/>
-        <DCCReference Include="src\GIpSecurityAndCors.pas"/>
-        <DCCReference Include="src\GWebSocketBridge.pas"/>
-        <DCCReference Include="src\GHttp3WebTransportBridge.pas"/>
-        <DCCReference Include="src\GIocpWorkerEngine.pas"/>
         <DCCReference Include="src\GJWTManager.pas"/>
         <DCCReference Include="src\GRequest.pas"/>
-        <DCCReference Include="src\GRequestTypes.pas"/>
-        <DCCReference Include="src\GRequestHeaderValidator.pas"/>
-        <DCCReference Include="src\GRequestUriValidator.pas"/>
-        <DCCReference Include="src\GRequestEncodingAndRecovery.pas"/>
-        <DCCReference Include="src\GRequestHeaders.pas"/>
-        <DCCReference Include="src\GRequestInfo.pas"/>
-        <DCCReference Include="src\GRequestHeaderFastParser.pas"/>
         <DCCReference Include="src\GRequestBody.pas"/>
         <DCCReference Include="src\GResponse.pas"/>
         <DCCReference Include="src\OverlappedExPool.pas"/>
         <DCCReference Include="src\WinApiAdditions.pas"/>
-        <DCCReference Include="Http3DelphiV3\ls-qpack\LsQpack.Loader.pas"/>
-        <DCCReference Include="Http3DelphiV3\ls-qpack\LsQpack.Types.pas"/>
-        <DCCReference Include="Http3DelphiV3\Http3.Connection.pas"/>
-        <DCCReference Include="Http3DelphiV3\Http3.Frames.pas"/>
-        <DCCReference Include="Http3DelphiV3\Http3.Request.pas"/>
-        <DCCReference Include="Http3DelphiV3\Http3.Response.pas"/>
-        <DCCReference Include="Http3DelphiV3\Http3.Server.pas"/>
-        <DCCReference Include="Http3DelphiV3\Http3.Types.pas"/>
-        <DCCReference Include="Http3DelphiV3\MsQuic.ApiTable.pas"/>
-        <DCCReference Include="Http3DelphiV3\MsQuic.Certificate.pas"/>
-        <DCCReference Include="Http3DelphiV3\MsQuic.Configuration.pas"/>
-        <DCCReference Include="Http3DelphiV3\MsQuic.Errors.pas"/>
-        <DCCReference Include="Http3DelphiV3\MsQuic.Listener.pas"/>
-        <DCCReference Include="Http3DelphiV3\MsQuic.Loader.pas"/>
-        <DCCReference Include="Http3DelphiV3\MsQuic.Registration.pas"/>
-        <DCCReference Include="Http3DelphiV3\MsQuic.Types.pas"/>
-        <DCCReference Include="Http3DelphiV3\Quic.Server.pas"/>
-        <DCCReference Include="Http3DelphiV3\WebTransport.Server.pas"/>
-        <DCCReference Include="Http3DelphiV3\WebTransport.Session.pas"/>
-        <DCCReference Include="Http3DelphiV3\WebTransport.Types.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

@@ -24,10 +24,16 @@
 
 unit LsQpack.Encoder;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   System.SysUtils, System.Math, LsQpack.Types, LsQpack.Loader, LsQpack.Errors;
+{$ELSE}
+  SysUtils, Math, LsQpack.Types, LsQpack.Loader, LsQpack.Errors;
+{$ENDIF}
 
 type
 
@@ -167,6 +173,7 @@ var
   HeaSz: NativeUInt;
   Res: NativeInt;
 begin
+  Result := nil;
   if FBlock = nil then
     raise EQpackError.CreateCode('QPACK encoder not initialized', -1);
 

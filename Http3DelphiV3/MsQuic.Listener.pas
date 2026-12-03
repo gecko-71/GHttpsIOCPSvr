@@ -24,14 +24,16 @@
 
 unit MsQuic.Listener;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows, Winapi.Winsock2, System.SysUtils,
+{$ELSE}
+  SysUtils, GPlatformCompat, PortableIO.Net,
+{$ENDIF}
   MsQuic.Types, MsQuic.ApiTable, MsQuic.Errors, MsQuic.Registration, MsQuic.Configuration;
 
 type
@@ -101,7 +103,7 @@ begin
   if (FApi = nil) or (FHandle = nil) then
      Exit;
 
-  if AlpnProtocol = '' then
+  if AlpnProtocol = AnsiString('') then
     raise EMsQuicError.Create('ALPN protocol must be specified for Listener', $C000000D);
 
   FAlpnStorage := AlpnProtocol;
@@ -113,13 +115,25 @@ begin
     LocalAddr.si_family := AF_UNSPEC
   else
   begin
+{$IFDEF MSWINDOWS}
     Ipv4Value := inet_addr(PAnsiChar(AnsiString(BindAddress)));
     if (Ipv4Value = u_long(INADDR_NONE)) and (BindAddress <> '255.255.255.255') then
       raise EMsQuicError.Create('Invalid IPv4 bind address for QUIC listener: ' + BindAddress, $C000000D);
     LocalAddr.si_family := AF_INET;
     LocalAddr.Ipv4.sin_addr.S_addr := Ipv4Value;
+{$ELSE}
+    Ipv4Value := IoInetAddr(AnsiString(BindAddress));
+    if (Ipv4Value = u_long(INADDR_NONE)) and (BindAddress <> '255.255.255.255') then
+      raise EMsQuicError.Create('Invalid IPv4 bind address for QUIC listener: ' + BindAddress, 22);
+    LocalAddr.si_family := AF_INET;
+    LocalAddr.Ipv4.sin_addr := Ipv4Value;
+{$ENDIF}
   end;
+{$IFDEF MSWINDOWS}
   LocalAddr.Ipv4.sin_port := htons(Port);
+{$ELSE}
+  LocalAddr.Ipv4.sin_port := IoHtons(Port);
+{$ENDIF}
 
   Status := FApi.ListenerStart(FHandle, @AlpnBuffer, 1, @LocalAddr);
   if QuicFailed(Status) then
@@ -151,16 +165,26 @@ begin
           try
             SelfObj.FOnNewConnection(SelfObj, Event.Connection, Event.Info, AcceptConn);
             if not AcceptConn then
+{$IFDEF MSWINDOWS}
               Result := $800704C9;
+{$ELSE}
+              Result := QUIC_STATUS_CONNECTION_REFUSED;
+{$ENDIF}
           except
             on E: Exception do
             begin
-              Logger.Error('[MsQuic.Listener] Exception during accepting new QUIC connection: %s (%s)', [E.Message, E.ClassName]);
+              Logger.Error('[MsQuic.Listener] Exception during accepting new QUIC connection: %s (%s)', [{$IFDEF FPC}string(E.Message){$ELSE}E.Message{$ENDIF}, {$IFDEF FPC}string(E.ClassName){$ELSE}E.ClassName{$ENDIF}]);
+{$IFDEF MSWINDOWS}
               Result := $80004005;
+{$ELSE}
+              Result := 5;
+{$ENDIF}
             end;
           end;
         end;
       end;
+  else
+    Result := 0;
   end;
 end;
 

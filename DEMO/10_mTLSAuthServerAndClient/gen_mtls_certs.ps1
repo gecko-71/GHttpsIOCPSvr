@@ -109,6 +109,10 @@ if (Test-Path $baseDir) {
 $createdCerts = @()
 
 try {
+    Get-ChildItem -Path "Cert:\CurrentUser\My" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Subject -match 'CN=(GHttpsIOCP-DemoRootCA|Demo(Authorized|Untrusted|Expired|PinnedDirectTrust)Client)(,|$)' } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+
     Write-Host "[1/5] Generating mTLS Root CA Certificate..." -ForegroundColor White
     $rootCa = New-SelfSignedCertificate `
         -Subject "CN=GHttpsIOCP-DemoRootCA" `

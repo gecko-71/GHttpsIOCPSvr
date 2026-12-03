@@ -26,9 +26,22 @@ unit GTerm.ConPty;
 interface
 
 uses
-  Winapi.Windows, System.SysUtils, System.Classes, System.StrUtils, System.IOUtils,
-  System.SyncObjs, System.Hash, System.Generics.Collections, GLogger, GTerm.ConPty.Loader, GTerm.Types;
+{$IFDEF MSWINDOWS}
+  Winapi.Windows,
+{$ENDIF}
+{$IFDEF LINUX}
+  BaseUnix, Unix, termio,
+{$ENDIF}
+{$IFDEF FPC}
+  SysUtils, Classes, StrUtils, system.ioutils,
+  SyncObjs, system.hash, Generics.Collections,
+{$ELSE}
+  System.SysUtils, System.Classes, System.StrUtils, System.IOUtils,
+  System.SyncObjs, System.Hash, System.Generics.Collections,
+{$ENDIF}
+  GPlatformCompat, GLogger, GTerm.ConPty.Loader, GTerm.Types;
 
+{$IFDEF MSWINDOWS}
 const
   PROC_THREAD_ATTRIBUTE_HANDLE_LIST          = $00020002;
   PIPE_ACCESS_INBOUND                         = $00000001;
@@ -36,7 +49,7 @@ const
   PIPE_TYPE_BYTE                              = $00000000;
   PIPE_READMODE_BYTE                          = $00000000;
   PIPE_WAIT                                   = $00000000;
-    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE         = $00020016;
+  PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE         = $00020016;
   PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = $00020009;
   EXTENDED_STARTUPINFO_PRESENT                = $00080000;
   ACCESS_ALLOWED_ACE_HEADER_SIZE              = 12;
@@ -66,7 +79,9 @@ type
     Reserved: DWORD;
   end;
   PSECURITY_CAPABILITIES = ^SECURITY_CAPABILITIES;
+{$ENDIF}
 
+type
   TDataReceivedEvent = procedure(const AData: TBytes; ACount: Integer) of object;
   TProcessTerminatedEvent = procedure(AExitCode: DWORD) of object;
   TJobGuiDetectedEvent = procedure(const AExeName: string; APid: DWORD; ABlocked: Boolean) of object;
@@ -120,7 +135,21 @@ type
     FInputWrite: THandle;
     FOutputRead: THandle;
     FOutputWrite: THandle;
+{$IFDEF LINUX}
+    FMasterFd: cint;
+    FSlaveFd: cint;
+    FChildPid: TPid;
+{$ELSE}
     FProcessInfo: TProcessInformation;
+    FJobHandle: THandle;
+    FJobIocp: THandle;
+    FAppContainerSid: PSID;
+    FAppContainerName: string;
+    FAcquiredDesktopKey: string;
+    FGrantedDirs: TArray<string>;
+    FLastWarnedGuiExe: string;
+    FLastWarnedGuiTick: UInt64;
+{$ENDIF}
     FReaderThread: TPtyReaderThread;
     FWatcherThread: TProcessWatcherThread;
     FJobMonitorThread: TJobMonitorThread;
@@ -130,22 +159,19 @@ type
     FOnDataReceived: TDataReceivedEvent;
     FOnProcessTerminated: TProcessTerminatedEvent;
     FSandboxMode: TSandboxMode;
-    FJobHandle: THandle;
-    FJobIocp: THandle;
-    FAppContainerSid: PSID;
-    FAppContainerName: string;
-    FAcquiredDesktopKey: string;
     FBlockGuiApps: Boolean;
     FWarnGuiApps: Boolean;
     FExtendedUiLimits: Boolean;
     FStopping: Integer;
     FStopEvent: THandle;
-    FGrantedDirs: TArray<string>;
     FUsername: string;
-    FLastWarnedGuiExe: string;
-    FLastWarnedGuiTick: UInt64;
     procedure CreatePipes;
     procedure ClosePipes;
+{$IFDEF LINUX}
+    function GetProcessHandle: THandle;
+    function GetProcessId: DWORD;
+{$ENDIF}
+{$IFDEF MSWINDOWS}
     procedure SetupJobSandbox;
     procedure HandleJobGuiDetected(const AExeName: string; APid: DWORD; ABlocked: Boolean);
     function SetupAppContainer(const AWorkingDir: string; const AExeDir: string = ''; const AAllowedDirsRead: TArray<string> = nil; const AAllowedDirsWrite: TArray<string> = nil; const ANetworkCaps: TArray<SID_AND_ATTRIBUTES> = nil): Boolean;
@@ -153,6 +179,7 @@ type
     procedure GrantDirAccessToAppContainer(const ADir: string; AFullAccess: Boolean = True);
     procedure RevokeDirAccessFromAppContainer(const ADir: string);
     function BuildSandboxEnvironment(const AWorkingDir: string; const AExtraEnv: TArray<string>): string;
+{$ENDIF}
     procedure SetupPowerShellProfile(const AWorkingDir: string; const AExtraEnv: TArray<string> = nil);
   public
     constructor Create(ACols: Integer = 80; ARows: Integer = 25);
@@ -168,8 +195,13 @@ type
     property Running: Boolean read FRunning;
     property Cols: Integer read FCols;
     property Rows: Integer read FRows;
+{$IFDEF LINUX}
+    property ProcessHandle: THandle read GetProcessHandle;
+    property ProcessId: DWORD read GetProcessId;
+{$ELSE}
     property ProcessHandle: THandle read FProcessInfo.hProcess;
     property ProcessId: DWORD read FProcessInfo.dwProcessId;
+{$ENDIF}
     property OnDataReceived: TDataReceivedEvent read FOnDataReceived write FOnDataReceived;
     property OnProcessTerminated: TProcessTerminatedEvent read FOnProcessTerminated write FOnProcessTerminated;
     property SandboxMode: TSandboxMode read FSandboxMode write FSandboxMode;
@@ -178,6 +210,7 @@ type
     property ExtendedUiLimits: Boolean read FExtendedUiLimits write FExtendedUiLimits;
   end;
 
+{$IFDEF MSWINDOWS}
 function InitializeProcThreadAttributeList(
   lpAttributeList: PPROC_THREAD_ATTRIBUTE_LIST;
   dwAttributeCount: DWORD;
@@ -219,9 +252,11 @@ function CreateProcessExW(
   const lpStartupInfo: TStartupInfoExW;
   var lpProcessInformation: TProcessInformation
 ): BOOL; stdcall; external kernel32 name 'CreateProcessW';
+{$ENDIF}
 
 implementation
 
+{$IFDEF MSWINDOWS}
 const
   JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE         = $00002000;
   JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION = $00000400;
@@ -969,7 +1004,21 @@ begin
   end;
 end;
 
+{$IFDEF LINUX}
+function TGTermConPty.GetProcessHandle: THandle;
+begin
+  Result := THandle(FChildPid);
+end;
+
+function TGTermConPty.GetProcessId: DWORD;
+begin
+  Result := DWORD(FChildPid);
+end;
+{$ENDIF}
+
 constructor TGTermConPty.Create(ACols: Integer; ARows: Integer);
+var
+  PolicyVal: string;
 begin
   inherited Create;
   FCols := ACols;
@@ -992,7 +1041,7 @@ begin
   FAcquiredDesktopKey := '';
   FBlockGuiApps := True;
   FWarnGuiApps := True;
-  var PolicyVal := LowerCase(Trim(GetEnvironmentVariable('GTERM_GUI_POLICY')));
+  PolicyVal := LowerCase(Trim(GetEnvironmentVariable('GTERM_GUI_POLICY')));
   if PolicyVal <> '' then
   begin
     if PolicyVal = 'allow' then
@@ -1226,8 +1275,20 @@ var
   WinDir: string;
   CleanDir: string;
   AlreadyGranted: Boolean;
+  FileAttr: DWORD;
+  SetRes: DWORD;
+  FoundDir: Boolean;
+  G: string;
+  StrSid: LPWSTR;
+  SidStr: string;
+  PermStr: string;
+  IcaclsCmd: string;
+  SI: TStartupInfo;
+  PI: TProcessInformation;
+  ExitCode: DWORD;
 begin
-  if ADir = '' then Exit;
+  if ADir = '' then
+    Exit;
 
   WinDir := GetCanonicalWindowsDirectory;
   CleanDir := ExcludeTrailingPathDelimiter(LowerCase(ADir));
@@ -1236,10 +1297,11 @@ begin
 
   if not DirectoryExists(ADir) then
     ForceDirectories(ADir);
-  if not DirectoryExists(ADir) then Exit;
-  if FAppContainerSid = nil then Exit;
+  if not DirectoryExists(ADir) then
+    Exit;
+  if FAppContainerSid = nil then
+    Exit;
 
-  var FileAttr: DWORD;
   FileAttr := GetFileAttributesW(PWideChar(ADir));
   if (FileAttr <> INVALID_FILE_ATTRIBUTES) and ((FileAttr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then
   begin
@@ -1300,14 +1362,20 @@ begin
                 AddAce(NewDacl, ACL_REVISION, MAXDWORD, AcePtr,
                   PDWORD(AcePtr)^ shr 16);
 
-        var SetRes := SetNamedSecurityInfoW(PWideChar(ADir), SE_FILE_OBJECT,
+        SetRes := SetNamedSecurityInfoW(PWideChar(ADir), SE_FILE_OBJECT,
              DACL_SECURITY_INFORMATION, nil, nil, NewDacl, nil);
         if SetRes = 0 then
         begin
           Logger.Info(Format('[ConPTY] Granted AppContainer access to: %s', [ADir]));
-          var FoundDir := False;
-          for var G in FGrantedDirs do
-            if SameText(G, ADir) then begin FoundDir := True; Break; end;
+          FoundDir := False;
+          for G in FGrantedDirs do
+          begin
+            if SameText(G, ADir) then
+            begin
+              FoundDir := True;
+              Break;
+            end;
+          end;
           if not FoundDir then
           begin
             SetLength(FGrantedDirs, Length(FGrantedDirs) + 1);
@@ -1317,16 +1385,16 @@ begin
         else
         begin
           Logger.Warn(Format('[ConPTY] SetNamedSecurityInfo failed (%d) for: %s, attempting icacls fallback...', [SetRes, ADir]));
-          var StrSid: LPWSTR := nil;
+          StrSid := nil;
           if ConvertSidToStringSidW(FAppContainerSid, StrSid) and (StrSid <> nil) then
           begin
             try
-              var SidStr := string(StrSid);
-              var PermStr: string;
-              if AFullAccess then PermStr := ':(OI)(CI)F' else PermStr := ':(OI)(CI)RX';
-              var IcaclsCmd := Format('icacls "%s" /grant "*%s%s" /T /Q', [ExcludeTrailingPathDelimiter(ADir), SidStr, PermStr]);
-              var SI: TStartupInfo;
-              var PI: TProcessInformation;
+              SidStr := string(StrSid);
+              if AFullAccess then
+                PermStr := ':(OI)(CI)F'
+              else
+                PermStr := ':(OI)(CI)RX';
+              IcaclsCmd := Format('icacls "%s" /grant "*%s%s" /T /Q', [ExcludeTrailingPathDelimiter(ADir), SidStr, PermStr]);
               FillChar(SI, SizeOf(SI), 0);
               SI.cb := SizeOf(SI);
               SI.dwFlags := STARTF_USESHOWWINDOW;
@@ -1336,13 +1404,19 @@ begin
               begin
                 if WaitForSingleObject(PI.hProcess, 10000) = WAIT_OBJECT_0 then
                 begin
-                  var ExitCode: DWORD := 0;
+                  ExitCode := 0;
                   if GetExitCodeProcess(PI.hProcess, ExitCode) and (ExitCode = 0) then
                   begin
                     Logger.Info(Format('[ConPTY] icacls granted AppContainer access to: %s', [ADir]));
-                    var FoundDir := False;
-                    for var G in FGrantedDirs do
-                      if SameText(G, ADir) then begin FoundDir := True; Break; end;
+                    FoundDir := False;
+                    for G in FGrantedDirs do
+                    begin
+                      if SameText(G, ADir) then
+                      begin
+                        FoundDir := True;
+                        Break;
+                      end;
+                    end;
                     if not FoundDir then
                     begin
                       SetLength(FGrantedDirs, Length(FGrantedDirs) + 1);
@@ -1430,9 +1504,11 @@ var
   OldestKey: string;
   OldestTick: UInt64;
   Entry: TSandboxDesktopEntry;
+  K: string;
 begin
-  if GUserDesktops = nil then Exit;
-  NowTick := GetTickCount64;
+  if GUserDesktops = nil then
+    Exit;
+  NowTick := GGetTickCount64;
   KeysToRemove := TList<string>.Create;
   try
     OldestKey := '';
@@ -1452,7 +1528,7 @@ begin
     end;
     if AForceEvictOne and (KeysToRemove.Count = 0) and (OldestKey <> '') then
       KeysToRemove.Add(OldestKey);
-    for var K in KeysToRemove do
+    for K in KeysToRemove do
     begin
       if GUserDesktops.TryGetValue(K, Entry) then
       begin
@@ -1793,12 +1869,16 @@ var
   CapsPtr: Pointer;
   CapsCount: DWORD;
   PathHash: string;
+  Leaf, SafeLeaf: string;
+  Ch: Char;
 begin
-  var Leaf := ExtractFileName(ExcludeTrailingPathDelimiter(AWorkingDir));
-  var SafeLeaf := '';
-  for var Ch in Leaf do
+  Leaf := ExtractFileName(ExcludeTrailingPathDelimiter(AWorkingDir));
+  SafeLeaf := '';
+  for Ch in Leaf do
+  begin
     if CharInSet(Ch, ['a'..'z', 'A'..'Z', '0'..'9', '_', '-']) then
       SafeLeaf := SafeLeaf + Ch;
+  end;
   if SafeLeaf = '' then
     SafeLeaf := Copy(TGUID.NewGuid.ToString, 2, 36);
 
@@ -1955,266 +2035,6 @@ begin
   FAppContainerName := '';
 end;
 
-procedure TGTermConPty.SetupPowerShellProfile(const AWorkingDir: string; const AExtraEnv: TArray<string> = nil);
-const
-  PS_PROFILE_CONTENT = '(Get-PSProvider FileSystem).Home = $env:USERPROFILE' + #13#10 +
-                       'New-PSDrive -Name home -PSProvider FileSystem -Root "$env:USERPROFILE" | Out-Null' + #13#10 +
-                       'Microsoft.PowerShell.Management\Set-Location -LiteralPath ''home:\''' + #13#10 +
-                       'New-Item -Path Function:\__GTermResolve -Options Constant,AllScope -Value {' + #13#10 +
-                       '  param([string]$RawPath)' + #13#10 +
-                       '  $root = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd(''\'', ''/'')' + #13#10 +
-                       '  $base = (Microsoft.PowerShell.Management\Get-Location).ProviderPath.TrimEnd(''\'', ''/'')' + #13#10 +
-                       '  if (-not $base.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { $base = $root }' + #13#10 +
-                       '  if (-not $RawPath) { return $base }' + #13#10 +
-                       '  if (($RawPath -match ''^[a-zA-Z0-9_]+:'' -and $RawPath -notmatch ''^(?i)home:'') -or ($RawPath -match ''^\\\\'')) { return $null }' + #13#10 +
-                       '  $clean = $RawPath' + #13#10 +
-                       '  if ($clean -match ''^(?i)home:([\\/]|$)'') { $base = $root; $clean = $clean -replace ''^(?i)home:[\\/]*'', '''' }' + #13#10 +
-                       '  elseif ($clean -match ''^(?i)home:'') { $clean = $clean -replace ''^(?i)home:'', '''' }' + #13#10 +
-                       '  if ($clean -match ''^~([\\/]|$)'') { $base = $root; $clean = $clean -replace ''^~[\\/]*'', '''' }' + #13#10 +
-                       '  if (-not $clean) { return $base }' + #13#10 +
-                       '  try {' + #13#10 +
-                       '    $full = if ([System.IO.Path]::IsPathRooted($clean)) { [System.IO.Path]::GetFullPath($clean) } else { [System.IO.Path]::GetFullPath((Join-Path $base $clean)) }' + #13#10 +
-                       '  } catch { return $null }' + #13#10 +
-                       '  $fullTrim = $full.TrimEnd(''\'', ''/'')' + #13#10 +
-                       '  if ($fullTrim.Equals($root, [System.StringComparison]::OrdinalIgnoreCase) -or $fullTrim.StartsWith($root + ''\'', [System.StringComparison]::OrdinalIgnoreCase)) { return $fullTrim }' + #13#10 +
-                       '  return $null' + #13#10 +
-                       '} | Out-Null' + #13#10 +
-                       'New-Item -Path Function:\Set-Location -Options Constant,AllScope -Value {' + #13#10 +
-                       '  [CmdletBinding()] param([Parameter(Position=0, ValueFromPipeline=$true)][string]$Path = ''home:\'', [string]$LiteralPath)' + #13#10 +
-                       '  $t = if ($LiteralPath) { $LiteralPath } else { $Path }' + #13#10 +
-                       '  $full = __GTermResolve $t' + #13#10 +
-                       '  if (-not $full) {' + #13#10 +
-                       '    $ex = New-Object System.UnauthorizedAccessException("Access to the path ''$t'' is denied.")' + #13#10 +
-                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''PathAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $t)' + #13#10 +
-                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
-                       '  }' + #13#10 +
-                       '  $root = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd(''\'', ''/'')' + #13#10 +
-                       '  $rel = $full.Substring($root.Length).TrimStart(''\'', ''/'')' + #13#10 +
-                       '  $targetHome = if ($rel) { "home:\$rel" } else { ''home:\'' }' + #13#10 +
-                       '  Microsoft.PowerShell.Management\Set-Location -LiteralPath $targetHome' + #13#10 +
-                       '} | Out-Null' + #13#10 +
-                       'New-Item -Path Function:\Push-Location -Options Constant,AllScope -Value {' + #13#10 +
-                       '  [CmdletBinding()] param([Parameter(Position=0, ValueFromPipeline=$true)][string]$Path = ''home:\'', [string]$LiteralPath)' + #13#10 +
-                       '  $t = if ($LiteralPath) { $LiteralPath } else { $Path }' + #13#10 +
-                       '  $full = __GTermResolve $t' + #13#10 +
-                       '  if (-not $full) {' + #13#10 +
-                       '    $ex = New-Object System.UnauthorizedAccessException("Access to the path ''$t'' is denied.")' + #13#10 +
-                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''PathAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $t)' + #13#10 +
-                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
-                       '  }' + #13#10 +
-                       '  $root = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd(''\'', ''/'')' + #13#10 +
-                       '  $rel = $full.Substring($root.Length).TrimStart(''\'', ''/'')' + #13#10 +
-                       '  $targetHome = if ($rel) { "home:\$rel" } else { ''home:\'' }' + #13#10 +
-                       '  Microsoft.PowerShell.Management\Push-Location -LiteralPath $targetHome' + #13#10 +
-                       '} | Out-Null' + #13#10 +
-                       'New-Item -Path Function:\Get-ChildItem -Options Constant,AllScope -Value {' + #13#10 +
-                       '  [CmdletBinding()] param([Parameter(Position=0, ValueFromPipeline=$true)][string]$Path, [string]$LiteralPath, [string]$Filter, [switch]$Force, [switch]$Recurse, [switch]$Name)' + #13#10 +
-                       '  $t = if ($LiteralPath) { $LiteralPath } else { $Path }' + #13#10 +
-                       '  if ($t -match ''^(?i)env:[\\/]*$'') { Microsoft.PowerShell.Management\Get-ChildItem -Path Env:; return }' + #13#10 +
-                       '  $check = if ($t) { $t -replace ''[\*\?]'', ''_'' } else { '''' }' + #13#10 +
-                       '  $full = __GTermResolve $check' + #13#10 +
-                       '  if (-not $full) {' + #13#10 +
-                       '    $ex = New-Object System.UnauthorizedAccessException("Access to the path ''$t'' is denied.")' + #13#10 +
-                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''DirUnauthorizedAccessError'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $t)' + #13#10 +
-                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
-                       '  }' + #13#10 +
-                       '  $root = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd(''\'', ''/'')' + #13#10 +
-                       '  $rel = $full.Substring($root.Length).TrimStart(''\'', ''/'')' + #13#10 +
-                       '  $targetHome = if ($rel) { "home:\$rel" } else { ''home:\'' }' + #13#10 +
-                       '  if ($t -match ''[\*\?]'') {' + #13#10 +
-                       '    $wrel = ($t -replace ''^(?i)home:[\\/]*'', '''').TrimStart(''\'', ''/'')' + #13#10 +
-                       '    $p = @{ Path = "home:\$wrel" }' + #13#10 +
-                       '  } else { $p = @{ LiteralPath = $targetHome } }' + #13#10 +
-                       '  if ($Filter) { $p[''Filter''] = $Filter }' + #13#10 +
-                       '  if ($Force) { $p[''Force''] = $true }' + #13#10 +
-                       '  if ($Recurse) { $p[''Recurse''] = $true }' + #13#10 +
-                       '  if ($Name) { $p[''Name''] = $true }' + #13#10 +
-                       '  Microsoft.PowerShell.Management\Get-ChildItem @p' + #13#10 +
-                       '} | Out-Null' + #13#10 +
-                       'New-Item -Path Function:\New-PSDrive -Options Constant,AllScope -Value {' + #13#10 +
-                       '  [CmdletBinding()] param()' + #13#10 +
-                       '  $ex = New-Object System.UnauthorizedAccessException("Creating new PSDrives is denied in sandbox.")' + #13#10 +
-                       '  $er = New-Object System.Management.Automation.ErrorRecord($ex, ''PSDriveAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)' + #13#10 +
-                       '  $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
-                       '} | Out-Null' + #13#10 +
-                       'New-Item -Path Function:\Remove-PSDrive -Options Constant,AllScope -Value {' + #13#10 +
-                       '  [CmdletBinding()] param()' + #13#10 +
-                       '  $ex = New-Object System.UnauthorizedAccessException("Removing PSDrives is denied in sandbox.")' + #13#10 +
-                       '  $er = New-Object System.Management.Automation.ErrorRecord($ex, ''PSDriveAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)' + #13#10 +
-                       '  $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
-                       '} | Out-Null' + #13#10 +
-                       'New-Item -Path Function:\powershell -Options Constant,AllScope -Value {' + #13#10 +
-                       '  [CmdletBinding()] param()' + #13#10 +
-                       '  $ex = New-Object System.UnauthorizedAccessException("Spawning nested PowerShell processes is denied in sandbox.")' + #13#10 +
-                       '  $er = New-Object System.Management.Automation.ErrorRecord($ex, ''SubshellAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)' + #13#10 +
-                       '  $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
-                       '} | Out-Null' + #13#10 +
-                       'New-Item -Path Function:\powershell.exe -Options Constant,AllScope -Value {' + #13#10 +
-                       '  [CmdletBinding()] param()' + #13#10 +
-                       '  $ex = New-Object System.UnauthorizedAccessException("Spawning nested PowerShell processes is denied in sandbox.")' + #13#10 +
-                       '  $er = New-Object System.Management.Automation.ErrorRecord($ex, ''SubshellAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)' + #13#10 +
-                       '  $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
-                       '} | Out-Null' + #13#10 +
-                       'New-Item -Path Function:\Get-Location -Options Constant,AllScope -Value {' + #13#10 +
-                       '  if ((Microsoft.PowerShell.Management\Get-Location).Drive.Name -ne ''home'') { Microsoft.PowerShell.Management\Set-Location -LiteralPath ''home:\'' -ErrorAction SilentlyContinue }' + #13#10 +
-                       '  if ([System.IO.Directory]::GetCurrentDirectory() -ne $env:USERPROFILE) { [System.IO.Directory]::SetCurrentDirectory($env:USERPROFILE) }' + #13#10 +
-                       '  Microsoft.PowerShell.Management\Get-Location @args' + #13#10 +
-                       '} | Out-Null' + #13#10 +
-                       'New-Item -Path Function:\Remove-Item -Options Constant,AllScope -Value {' + #13#10 +
-                       '  [CmdletBinding()] param([Parameter(Position=0, ValueFromPipeline=$true)][string]$Path, [string]$LiteralPath, [switch]$Force, [switch]$Recurse)' + #13#10 +
-                       '  $t = if ($LiteralPath) { $LiteralPath } else { $Path }' + #13#10 +
-                       '  if (-not $t) { return }' + #13#10 +
-                       '  if ($t -match ''^(Function:|Alias:|Variable:|Env:|HKLM:|HKCU:|Cert:|WSMan:)'' ) {' + #13#10 +
-                       '    $ex = New-Object System.UnauthorizedAccessException("Access to the path ''$t'' is denied.")' + #13#10 +
-                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''RemoveItemUnauthorizedAccessError'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $t)' + #13#10 +
-                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
-                       '  }' + #13#10 +
-                       '  $full = __GTermResolve $t' + #13#10 +
-                       '  $root = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd(''\'', ''/'')' + #13#10 +
-                       '  if ((-not $full) -or ($full.Length -le $root.Length) -or ($full -match ''(?i)\\Documents(\\(Windows)?PowerShell|$)'')) {' + #13#10 +
-                       '    $ex = New-Object System.UnauthorizedAccessException("Access to the path ''$t'' is denied.")' + #13#10 +
-                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''RemoveItemUnauthorizedAccessError'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $t)' + #13#10 +
-                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
-                       '  }' + #13#10 +
-                       '  if ([System.IO.File]::Exists($full)) { [System.IO.File]::Delete($full) }' + #13#10 +
-                       '  elseif ([System.IO.Directory]::Exists($full)) { [System.IO.Directory]::Delete($full, [bool]$Recurse) }' + #13#10 +
-                       '  else {' + #13#10 +
-                       '    $ex = New-Object System.IO.FileNotFoundException("Cannot find path ''$full'' because it does not exist.")' + #13#10 +
-                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''PathNotFound'', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $full)' + #13#10 +
-                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
-                       '  }' + #13#10 +
-                       '} | Out-Null' + #13#10 +
-                       'Microsoft.PowerShell.Management\Remove-Item -Path Function:\prompt -Force -ErrorAction SilentlyContinue' + #13#10 +
-                       'New-Item -Path Function:\prompt -Options Constant,AllScope -Value {' + #13#10 +
-                       '  if ((Microsoft.PowerShell.Management\Get-Location).Drive.Name -ne ''home'') { Microsoft.PowerShell.Management\Set-Location -LiteralPath ''home:\'' -ErrorAction SilentlyContinue }' + #13#10 +
-                       '  if ([System.IO.Directory]::GetCurrentDirectory() -ne $env:USERPROFILE) { [System.IO.Directory]::SetCurrentDirectory($env:USERPROFILE) }' + #13#10 +
-                       '  "PS $($executionContext.SessionState.Path.CurrentLocation)$(''>'' * ($nestedPromptLevel + 1)) "' + #13#10 +
-                       '} | Out-Null' + #13#10;
-  PS_GUI_BLOCKER     = '$global:__GTermPeCache = @{}' + #13#10 +
-                       '$global:__GTermGuiAllow = @(''msiexec.exe'',''regedit.exe'',''rundll32.exe'',''conhost.exe'',''openconsole.exe'',''dllhost.exe'',''werfault.exe'',''consent.exe'')' + #13#10 +
-                       '$global:__GTermStoreGuiAliases = @(''notepad.exe'',''mspaint.exe'',''calc.exe'',''win32calc.exe'',''snippingtool.exe'')' + #13#10 +
-                       '$ExecutionContext.InvokeCommand.PostCommandLookupAction = {' + #13#10 +
-                       '  param($cmdName, $cmdArgs)' + #13#10 +
-                       '  if ($cmdArgs.Command -and ($cmdArgs.Command.CommandType -eq ''Application'')) {' + #13#10 +
-                       '    $p = $cmdArgs.Command.Path' + #13#10 +
-                       '    if ($p -and [System.IO.File]::Exists($p)) {' + #13#10 +
-                       '      $fullP = [System.IO.Path]::GetFullPath($p)' + #13#10 +
-                       '      $leaf = [System.IO.Path]::GetFileName($fullP).ToLowerInvariant()' + #13#10 +
-                       '      $dirP = [System.IO.Path]::GetDirectoryName($fullP).TrimEnd(''\'').ToLowerInvariant()' + #13#10 +
-                       '      $sys32P = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::System).TrimEnd(''\'').ToLowerInvariant()' + #13#10 +
-                       '      $winP = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::Windows).TrimEnd(''\'').ToLowerInvariant()' + #13#10 +
-                       '      if (($global:__GTermGuiAllow -contains $leaf) -and (($dirP -eq $sys32P) -or ($dirP -eq ($winP + ''\syswow64'')) -or ($dirP -eq $winP))) { return }' + #13#10 +
-                       '      $isGui = $false' + #13#10 +
-                       '      try {' + #13#10 +
-                       '        $fi = [System.IO.FileInfo]::new($fullP)' + #13#10 +
-                       '        $cacheKey = $fullP.ToLowerInvariant() + ''|'' + $fi.LastWriteTimeUtc.Ticks' + #13#10 +
-                       '        if ($global:__GTermPeCache.ContainsKey($cacheKey)) {' + #13#10 +
-                       '          $isGui = $global:__GTermPeCache[$cacheKey]' + #13#10 +
-                       '        } else {' + #13#10 +
-                       '          $fs = [System.IO.File]::Open($fullP, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)' + #13#10 +
-                       '          try {' + #13#10 +
-                       '            $dosBuf = [byte[]]::new(64)' + #13#10 +
-                       '            $readDos = $fs.Read($dosBuf, 0, 64)' + #13#10 +
-                       '            if ($readDos -eq 64 -and $dosBuf[0] -eq 0x4D -and $dosBuf[1] -eq 0x5A) {' + #13#10 +
-                       '              $peOff = [System.BitConverter]::ToInt32($dosBuf, 0x3C)' + #13#10 +
-                       '              if ($peOff -ge 64 -and $peOff -le 0x100000 -and ($peOff + 96) -le $fs.Length) {' + #13#10 +
-                       '                [void]$fs.Seek($peOff, [System.IO.SeekOrigin]::Begin)' + #13#10 +
-                       '                $peBuf = [byte[]]::new(128)' + #13#10 +
-                       '                $readPe = $fs.Read($peBuf, 0, 128)' + #13#10 +
-                       '                if ($readPe -ge 96) {' + #13#10 +
-                       '                  $peSig = [System.BitConverter]::ToUInt32($peBuf, 0)' + #13#10 +
-                       '                  if ($peSig -eq 0x00004550) {' + #13#10 +
-                       '                    $subsys = [System.BitConverter]::ToUInt16($peBuf, 24 + 68)' + #13#10 +
-                       '                    $isGui = ($subsys -eq 2)' + #13#10 +
-                       '                  }' + #13#10 +
-                       '                }' + #13#10 +
-                       '              }' + #13#10 +
-                       '            }' + #13#10 +
-                       '          } finally {' + #13#10 +
-                       '            $fs.Close()' + #13#10 +
-                       '          }' + #13#10 +
-                       '          if ($global:__GTermPeCache.Count -gt 512) { $global:__GTermPeCache.Clear() }' + #13#10 +
-                       '          $global:__GTermPeCache[$cacheKey] = $isGui' + #13#10 +
-                       '        }' + #13#10 +
-                       '      } catch {' + #13#10 +
-                       '        if ($global:__GTermStoreGuiAliases -contains $leaf) { $isGui = $true }' + #13#10 +
-                       '      }' + #13#10 +
-                       '      if ($isGui -and ($env:GTERM_GUI_POLICY -eq ''warn'')) {' + #13#10 +
-                       '        [Console]::WriteLine("[GTermBox Warning] ''" + $cmdName + "'' is a graphical (GUI) application. GUI windows are isolated on the background sandbox desktop.")' + #13#10 +
-                       '      }' + #13#10 +
-                       '    }' + #13#10 +
-                       '  }' + #13#10 +
-                       '}' + #13#10;
-var
-  ProfileDir5: string;
-  ProfileFile5: string;
-  ProfileDir7: string;
-  ProfileFile7: string;
-  SL: TStringList;
-  MustRestrict: Boolean;
-  EnvVar: string;
-  ProfileContent: string;
-begin
-  ProfileDir5  := TPath.Combine(AWorkingDir, 'Documents\WindowsPowerShell');
-  ProfileFile5 := TPath.Combine(ProfileDir5,  'Microsoft.PowerShell_profile.ps1');
-  ProfileDir7  := TPath.Combine(AWorkingDir, 'Documents\PowerShell');
-  ProfileFile7 := TPath.Combine(ProfileDir7,  'Microsoft.PowerShell_profile.ps1');
-
-  MustRestrict := False;
-  if FSandboxMode = smStandard then
-    MustRestrict := True
-  else
-  begin
-    for EnvVar in AExtraEnv do
-      if SameText(EnvVar, 'GTERM_RESTRICT_PS=1') then
-      begin
-        MustRestrict := True;
-        Break;
-      end;
-  end;
-
-  ForceDirectories(ProfileDir5);
-  ForceDirectories(ProfileDir7);
-
-  var Attr5, Attr7: DWORD;
-  Attr5 := GetFileAttributesW(PWideChar(ProfileFile5));
-  if (Attr5 <> INVALID_FILE_ATTRIBUTES) and ((Attr5 and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then
-    Exit;
-  Attr7 := GetFileAttributesW(PWideChar(ProfileFile7));
-  if (Attr7 <> INVALID_FILE_ATTRIBUTES) and ((Attr7 and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then
-    Exit;
-
-  ProfileContent := PS_GUI_BLOCKER;
-  if MustRestrict then
-    ProfileContent := ProfileContent + PS_PROFILE_CONTENT;
-
-  SL := TStringList.Create;
-  try
-    SL.Text := ProfileContent;
-    if (not FileExists(ProfileFile5)) or (TFile.ReadAllText(ProfileFile5, TEncoding.UTF8) <> ProfileContent) then
-    begin
-      SetFileAttributesW(PWideChar(ProfileFile5), FILE_ATTRIBUTE_NORMAL);
-      SL.SaveToFile(ProfileFile5, TEncoding.UTF8);
-      Logger.Info(Format('[ConPTY] PS profile updated: %s', [ProfileFile5]));
-    end;
-    SetFileAttributesW(PWideChar(ProfileFile5), FILE_ATTRIBUTE_READONLY);
-    if (not FileExists(ProfileFile7)) or (TFile.ReadAllText(ProfileFile7, TEncoding.UTF8) <> ProfileContent) then
-    begin
-      SetFileAttributesW(PWideChar(ProfileFile7), FILE_ATTRIBUTE_NORMAL);
-      SL.SaveToFile(ProfileFile7, TEncoding.UTF8);
-      Logger.Info(Format('[ConPTY] PS7 profile updated: %s', [ProfileFile7]));
-    end;
-    SetFileAttributesW(PWideChar(ProfileFile7), FILE_ATTRIBUTE_READONLY);
-  finally
-    SL.Free;
-  end;
-
-  if FAppContainerSid <> nil then
-  begin
-    GrantDirAccessToAppContainer(ProfileDir5, False);
-    GrantDirAccessToAppContainer(ProfileDir7, False);
-  end;
-end;
 
 function TGTermConPty.BuildSandboxEnvironment(const AWorkingDir: string; const AExtraEnv: TArray<string>): string;
 var
@@ -2226,6 +2046,7 @@ var
   EqPos: Integer;
   AppDataVal, LocalAppDataVal, TempVal: string;
   DrivePart, PathPart, PathVal: string;
+  K: string;
 begin
   EnvMap := TStringList.Create;
   EnvMap.NameValueSeparator := '=';
@@ -2317,7 +2138,7 @@ begin
 
     for I := EnvMap.Count - 1 downto 0 do
     begin
-      var K := LowerCase(EnvMap.Names[I]);
+      K := LowerCase(EnvMap.Names[I]);
       if (K = 'gterm_jwt_secret') or (K = 'jwt_secret') or (K = 'secret_key') or (K = 'gterm_config') then
         EnvMap.Delete(I);
     end;
@@ -2378,7 +2199,7 @@ begin
 
   try
     CleanCmd := Trim(ACommandLine);
-    if CleanCmd.StartsWith('"') then
+    if (Length(CleanCmd) > 0) and (CleanCmd[1] = '"') then
     begin
       CleanCmd := Copy(CleanCmd, 2, Length(CleanCmd));
       PQuote := Pos('"', CleanCmd);
@@ -2694,15 +2515,17 @@ begin
   Result := WriteInput(Bytes);
 end;
 
-initialization
-  GSandboxDesktopLock := TCriticalSection.Create;
-  GUserDesktops := TDictionary<string, TSandboxDesktopEntry>.Create;
-
-finalization
+procedure CleanupDesktops;
+var
+  D: TSandboxDesktopEntry;
+begin
   if GUserDesktops <> nil then
   begin
-    for var D in GUserDesktops.Values do
-      if D.Handle <> 0 then CloseDesktop(D.Handle);
+    for D in GUserDesktops.Values do
+    begin
+      if D.Handle <> 0 then
+        CloseDesktop(D.Handle);
+    end;
     FreeAndNil(GUserDesktops);
   end;
   if GAltWinStaHandle <> 0 then
@@ -2711,5 +2534,736 @@ finalization
     GAltWinStaHandle := 0;
   end;
   FreeAndNil(GSandboxDesktopLock);
+end;
+{$ELSE}
+function openpty(amaster: Pcint; aslave: Pcint; name: PChar; termp: Pointer; winp: Pointer): cint; cdecl; external 'c' name 'openpty';
+function login_tty(fd: cint): cint; cdecl; external 'c' name 'login_tty';
+function execve(path: PChar; argv: Pointer; envp: Pointer): Integer; cdecl; external 'c' name 'execve';
+function unshare(flags: cint): cint; cdecl; external 'c' name 'unshare';
+const
+  CLONE_NEWUSER = $10000000;
+  CLONE_NEWNET  = $40000000;
+type
+  TPtyPollFd = record
+    fd: cint;
+    events: cshort;
+    revents: cshort;
+  end;
+function poll(fds: Pointer; nfds: culong; timeout: cint): cint; cdecl; external 'c' name 'poll';
+
+constructor TPtyReaderThread.Create(AReadPipe: THandle; AStopEvent: THandle; AOnData: TDataReceivedEvent);
+begin
+  inherited Create(False);
+  FreeOnTerminate := False;
+  FReadPipe := AReadPipe;
+  FStopEvent := AStopEvent;
+  FOnData := AOnData;
+  FLock := TCriticalSection.Create;
+end;
+
+destructor TPtyReaderThread.Destroy;
+begin
+  FLock.Free;
+  inherited Destroy;
+end;
+
+procedure TPtyReaderThread.ClearHandler;
+begin
+  FLock.Enter;
+  try
+    FOnData := nil;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TPtyReaderThread.Execute;
+var
+  Buffer: array[0..4095] of Byte;
+  BytesRead: cint;
+  Data: TBytes;
+  Pfd: TPtyPollFd;
+  PollRes: cint;
+begin
+  while not Terminated do
+  begin
+    Pfd.fd := cint(FReadPipe);
+    Pfd.events := 1;
+    Pfd.revents := 0;
+    PollRes := poll(@Pfd, 1, 100);
+    if Terminated then
+      Break;
+    if PollRes > 0 then
+    begin
+      if (Pfd.revents and (1 or 8 or 16)) <> 0 then
+      begin
+        BytesRead := fpRead(cint(FReadPipe), @Buffer[0], Length(Buffer));
+        if BytesRead > 0 then
+        begin
+          SetLength(Data, BytesRead);
+          Move(Buffer[0], Data[0], BytesRead);
+          FLock.Enter;
+          try
+            if Assigned(FOnData) then
+              FOnData(Data, BytesRead);
+          finally
+            FLock.Leave;
+          end;
+        end
+        else
+          Break;
+      end;
+    end;
+  end;
+end;
+
+constructor TProcessWatcherThread.Create(AProcessHandle: THandle; AOnTerminated: TProcessTerminatedEvent);
+begin
+  inherited Create(False);
+  FreeOnTerminate := False;
+  FProcessHandle := AProcessHandle;
+  FOnTerminated := AOnTerminated;
+  FLock := TCriticalSection.Create;
+end;
+
+destructor TProcessWatcherThread.Destroy;
+begin
+  FLock.Free;
+  inherited Destroy;
+end;
+
+procedure TProcessWatcherThread.ClearHandler;
+begin
+  FLock.Enter;
+  try
+    FOnTerminated := nil;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TProcessWatcherThread.Execute;
+var
+  Status: cint;
+  Res: TPid;
+  ExitCode: DWORD;
+begin
+  Status := 0;
+  Res := fpWaitPid(TPid(FProcessHandle), @Status, 0);
+  if Res = TPid(FProcessHandle) then
+  begin
+    if wifexited(Status) then
+      ExitCode := wexitstatus(Status)
+    else if wifsignaled(Status) then
+      ExitCode := 128 + wtermsig(Status)
+    else
+      ExitCode := 1;
+    FLock.Enter;
+    try
+      if Assigned(FOnTerminated) then
+        FOnTerminated(ExitCode);
+    finally
+      FLock.Leave;
+    end;
+  end;
+end;
+
+constructor TJobMonitorThread.Create(AIocp: THandle; ARootPid: DWORD; ABlockGuiApps: Boolean; AOnGuiDetected: TJobGuiDetectedEvent);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+end;
+
+destructor TJobMonitorThread.Destroy;
+begin
+  inherited Destroy;
+end;
+
+procedure TJobMonitorThread.ClearHandler;
+begin
+end;
+
+procedure TJobMonitorThread.Execute;
+begin
+end;
+
+{$IFDEF LINUX}
+function TGTermConPty.GetProcessHandle: THandle;
+begin
+  Result := THandle(FChildPid);
+end;
+
+function TGTermConPty.GetProcessId: DWORD;
+begin
+  Result := DWORD(FChildPid);
+end;
+{$ENDIF}
+
+constructor TGTermConPty.Create(ACols: Integer; ARows: Integer);
+begin
+  inherited Create;
+  FCols := ACols;
+  FRows := ARows;
+  FMasterFd := -1;
+  FSlaveFd := -1;
+  FChildPid := 0;
+  FRunning := False;
+  FStopping := 0;
+  FStopEvent := 0;
+  FSandboxMode := smNone;
+  FReaderThread := nil;
+  FWatcherThread := nil;
+  FJobMonitorThread := nil;
+end;
+
+destructor TGTermConPty.Destroy;
+begin
+  FOnDataReceived := nil;
+  FOnProcessTerminated := nil;
+  StopProcess;
+  inherited Destroy;
+end;
+
+procedure TGTermConPty.CreatePipes;
+var
+  Ws: winsize;
+begin
+  Ws.ws_col := FCols;
+  Ws.ws_row := FRows;
+  Ws.ws_xpixel := 0;
+  Ws.ws_ypixel := 0;
+  FMasterFd := -1;
+  FSlaveFd := -1;
+  if openpty(@FMasterFd, @FSlaveFd, nil, nil, @Ws) <> 0 then
+    Logger.Error('[LinuxPTY] openpty failed');
+end;
+
+procedure TGTermConPty.ClosePipes;
+begin
+  if FSlaveFd >= 0 then
+  begin
+    fpClose(FSlaveFd);
+    FSlaveFd := -1;
+  end;
+  if FMasterFd >= 0 then
+  begin
+    fpClose(FMasterFd);
+    FMasterFd := -1;
+  end;
+end;
+
+function TGTermConPty.StartProcess(const ACommandLine: string; const AWorkingDir: string; const AAllowedDirsRead: TArray<string>; const AAllowedDirsWrite: TArray<string>; const AEnvironmentVars: TArray<string>; ANetworkAccess: Boolean): Boolean;
+var
+  Pid: TPid;
+  Argv: array[0..3] of PChar;
+  EnvList: TStringList;
+  Envp: array of PChar;
+  I: Integer;
+  FdIdx: cint;
+  ShellExecCmd: string;
+begin
+  Result := False;
+  if FRunning then
+    Exit;
+
+  if AWorkingDir <> '' then
+    SetupPowerShellProfile(AWorkingDir, AEnvironmentVars);
+
+  CreatePipes;
+  if FMasterFd < 0 then
+    Exit;
+
+  Pid := fpFork;
+  if Pid < 0 then
+  begin
+    Logger.Error('[LinuxPTY] fpFork failed');
+    ClosePipes;
+    Exit;
+  end;
+
+  if Pid = 0 then
+  begin
+    fpClose(FMasterFd);
+    if login_tty(FSlaveFd) <> 0 then
+      fpExit(127);
+
+    for FdIdx := 3 to 1024 do
+      fpClose(FdIdx);
+
+    if not ANetworkAccess then
+      unshare(CLONE_NEWUSER or CLONE_NEWNET);
+
+    if AWorkingDir <> '' then
+      fpChdir(PChar(AWorkingDir));
+
+    EnvList := TStringList.Create;
+    try
+      EnvList.Add('TERM=xterm-256color');
+      EnvList.Add('COLORTERM=truecolor');
+      EnvList.Add('LANG=en_US.UTF-8');
+      EnvList.Add('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
+      if AWorkingDir <> '' then
+      begin
+        EnvList.Add('HOME=' + AWorkingDir);
+        EnvList.Add('USERPROFILE=' + AWorkingDir);
+      end;
+      for I := 0 to High(AEnvironmentVars) do
+        EnvList.Add(AEnvironmentVars[I]);
+
+      SetLength(Envp, EnvList.Count + 1);
+      for I := 0 to EnvList.Count - 1 do
+        Envp[I] := PChar(EnvList[I]);
+      Envp[EnvList.Count] := nil;
+
+      ShellExecCmd := 'exec ' + ACommandLine;
+      Argv[0] := '/bin/sh';
+      Argv[1] := '-c';
+      Argv[2] := PChar(ShellExecCmd);
+      Argv[3] := nil;
+
+      execve('/bin/sh', @Argv[0], @Envp[0]);
+    finally
+      EnvList.Free;
+    end;
+    fpExit(127);
+  end;
+
+  FChildPid := Pid;
+  fpClose(FSlaveFd);
+  FSlaveFd := -1;
+
+  FRunning := True;
+  FReaderThread := TPtyReaderThread.Create(THandle(FMasterFd), FStopEvent, FOnDataReceived);
+  FWatcherThread := TProcessWatcherThread.Create(THandle(FChildPid), FOnProcessTerminated);
+  Result := True;
+end;
+
+procedure TGTermConPty.StopProcess;
+var
+  ReaderToFree: TPtyReaderThread;
+  WatcherToFree: TProcessWatcherThread;
+begin
+  if TInterlocked.CompareExchange(FStopping, 1, 0) <> 0 then
+    Exit;
+  if not FRunning then
+    Exit;
+  FRunning := False;
+
+  if Assigned(FReaderThread) then
+    FReaderThread.ClearHandler;
+  if Assigned(FWatcherThread) then
+    FWatcherThread.ClearHandler;
+
+  if FChildPid > 0 then
+  begin
+    fpKill(FChildPid, SIGTERM);
+    fpKill(FChildPid, SIGKILL);
+  end;
+
+  ClosePipes;
+
+  if Assigned(FReaderThread) then
+  begin
+    ReaderToFree := FReaderThread;
+    FReaderThread := nil;
+    if ReaderToFree.ThreadID <> GetCurrentThreadId then
+    begin
+      ReaderToFree.Terminate;
+      try
+        ReaderToFree.WaitFor;
+      except
+      end;
+      ReaderToFree.Free;
+    end
+    else
+      ReaderToFree.FreeOnTerminate := True;
+  end;
+
+  if Assigned(FWatcherThread) then
+  begin
+    WatcherToFree := FWatcherThread;
+    FWatcherThread := nil;
+    if WatcherToFree.ThreadID <> GetCurrentThreadId then
+    begin
+      WatcherToFree.Terminate;
+      try
+        WatcherToFree.WaitFor;
+      except
+      end;
+      WatcherToFree.Free;
+    end
+    else
+      WatcherToFree.FreeOnTerminate := True;
+  end;
+
+  if FChildPid > 0 then
+  begin
+    fpKill(FChildPid, SIGKILL);
+    FChildPid := 0;
+  end;
+end;
+
+function TGTermConPty.Resize(ACols, ARows: Integer): Boolean;
+var
+  Ws: winsize;
+begin
+  Result := False;
+  if (ACols <= 0) or (ARows <= 0) then
+    Exit;
+  FCols := ACols;
+  FRows := ARows;
+  if FMasterFd >= 0 then
+  begin
+    Ws.ws_col := ACols;
+    Ws.ws_row := ARows;
+    Ws.ws_xpixel := 0;
+    Ws.ws_ypixel := 0;
+    Result := fpIOCtl(FMasterFd, TIOCSWINSZ, @Ws) = 0;
+  end;
+end;
+
+function TGTermConPty.WriteInput(const AData: TBytes): Integer;
+begin
+  Result := 0;
+  if (Length(AData) = 0) or (FMasterFd < 0) then
+    Exit;
+  Result := fpWrite(FMasterFd, @AData[0], Length(AData));
+end;
+
+function TGTermConPty.WriteInput(const AStr: string): Integer;
+var
+  Data: TBytes;
+begin
+  Data := TEncoding.UTF8.GetBytes(AStr);
+  Result := WriteInput(Data);
+end;
+
+class function TGTermConPty.BuildSafeDesktopName(const AUsername: string): string;
+begin
+  Result := '';
+end;
+
+class procedure TGTermConPty.PurgeIdleDesktops(AMaxIdleMs: UInt64);
+begin
+end;
+
+class function TGTermConPty.GetActiveDesktopCount: Integer;
+begin
+  Result := 0;
+end;
+
+{$ENDIF}
+
+procedure TGTermConPty.SetupPowerShellProfile(const AWorkingDir: string; const AExtraEnv: TArray<string> = nil);
+const
+  PS_PROFILE_CONTENT = '(Get-PSProvider FileSystem).Home = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }' + #13#10 +
+                       'New-PSDrive -Name home -PSProvider FileSystem -Root $(if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }) | Out-Null' + #13#10 +
+                       'Microsoft.PowerShell.Management\Set-Location -LiteralPath ''home:\''' + #13#10 +
+                       'New-Item -Path Function:\__GTermResolve -Options Constant,AllScope -Value {' + #13#10 +
+                       '  param([string]$RawPath)' + #13#10 +
+                       '  $root = [System.IO.Path]::GetFullPath($(if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME })).TrimEnd(''\'', ''/'')' + #13#10 +
+                       '  $base = (Microsoft.PowerShell.Management\Get-Location).ProviderPath.TrimEnd(''\'', ''/'')' + #13#10 +
+                       '  if (-not $base.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { $base = $root }' + #13#10 +
+                       '  if (-not $RawPath) { return $base }' + #13#10 +
+                       '  if (($RawPath -match ''^[a-zA-Z0-9_]+:'' -and $RawPath -notmatch ''^(?i)home:'') -or ($RawPath -match ''^\\\\'')) { return $null }' + #13#10 +
+                       '  $clean = $RawPath' + #13#10 +
+                       '  if ($clean -match ''^(?i)home:([\\/]|$)'') { $base = $root; $clean = $clean -replace ''^(?i)home:[\\/]*'', '''' }' + #13#10 +
+                       '  elseif ($clean -match ''^(?i)home:'') { $clean = $clean -replace ''^(?i)home:'', '''' }' + #13#10 +
+                       '  if ($clean -match ''^~([\\/]|$)'') { $base = $root; $clean = $clean -replace ''^~[\\/]*'', '''' }' + #13#10 +
+                       '  if (-not $clean) { return $base }' + #13#10 +
+                       '  try {' + #13#10 +
+                       '    $full = if ([System.IO.Path]::IsPathRooted($clean)) { [System.IO.Path]::GetFullPath($clean) } else { [System.IO.Path]::GetFullPath((Join-Path $base $clean)) }' + #13#10 +
+                       '  } catch { return $null }' + #13#10 +
+                       '  $fullTrim = $full.TrimEnd(''\'', ''/'')' + #13#10 +
+                       '  if ($fullTrim.Equals($root, [System.StringComparison]::OrdinalIgnoreCase) -or $fullTrim.StartsWith($root + ''\'', [System.StringComparison]::OrdinalIgnoreCase) -or $fullTrim.StartsWith($root + ''/'', [System.StringComparison]::OrdinalIgnoreCase)) { return $fullTrim }' + #13#10 +
+                       '  return $null' + #13#10 +
+                       '} | Out-Null' + #13#10 +
+                       'New-Item -Path Function:\Set-Location -Options Constant,AllScope -Value {' + #13#10 +
+                       '  [CmdletBinding()] param([Parameter(Position=0, ValueFromPipeline=$true)][string]$Path = ''home:\'', [string]$LiteralPath)' + #13#10 +
+                       '  $t = if ($LiteralPath) { $LiteralPath } else { $Path }' + #13#10 +
+                       '  $full = __GTermResolve $t' + #13#10 +
+                       '  if (-not $full) {' + #13#10 +
+                       '    $ex = New-Object System.UnauthorizedAccessException("Access to the path ''$t'' is denied.")' + #13#10 +
+                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''PathAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $t)' + #13#10 +
+                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
+                       '  }' + #13#10 +
+                       '  $root = [System.IO.Path]::GetFullPath($(if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME })).TrimEnd(''\'', ''/'')' + #13#10 +
+                       '  $rel = $full.Substring($root.Length).TrimStart(''\'', ''/'')' + #13#10 +
+                       '  $targetHome = if ($rel) { "home:\$rel" } else { ''home:\'' }' + #13#10 +
+                       '  Microsoft.PowerShell.Management\Set-Location -LiteralPath $targetHome' + #13#10 +
+                       '} | Out-Null' + #13#10 +
+                       'New-Item -Path Function:\Push-Location -Options Constant,AllScope -Value {' + #13#10 +
+                       '  [CmdletBinding()] param([Parameter(Position=0, ValueFromPipeline=$true)][string]$Path = ''home:\'', [string]$LiteralPath)' + #13#10 +
+                       '  $t = if ($LiteralPath) { $LiteralPath } else { $Path }' + #13#10 +
+                       '  $full = __GTermResolve $t' + #13#10 +
+                       '  if (-not $full) {' + #13#10 +
+                       '    $ex = New-Object System.UnauthorizedAccessException("Access to the path ''$t'' is denied.")' + #13#10 +
+                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''PathAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $t)' + #13#10 +
+                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
+                       '  }' + #13#10 +
+                       '  $root = [System.IO.Path]::GetFullPath($(if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME })).TrimEnd(''\'', ''/'')' + #13#10 +
+                       '  $rel = $full.Substring($root.Length).TrimStart(''\'', ''/'')' + #13#10 +
+                       '  $targetHome = if ($rel) { "home:\$rel" } else { ''home:\'' }' + #13#10 +
+                       '  Microsoft.PowerShell.Management\Push-Location -LiteralPath $targetHome' + #13#10 +
+                       '} | Out-Null' + #13#10 +
+                       'New-Item -Path Function:\Get-ChildItem -Options Constant,AllScope -Value {' + #13#10 +
+                       '  [CmdletBinding()] param([Parameter(Position=0, ValueFromPipeline=$true)][string]$Path, [string]$LiteralPath, [string]$Filter, [switch]$Force, [switch]$Recurse, [switch]$Name)' + #13#10 +
+                       '  $t = if ($LiteralPath) { $LiteralPath } else { $Path }' + #13#10 +
+                       '  if ($t -match ''^(?i)env:[\\/]*$'') { Microsoft.PowerShell.Management\Get-ChildItem -Path Env:; return }' + #13#10 +
+                       '  $check = if ($t) { $t -replace ''[\*\?]'', ''_'' } else { '''' }' + #13#10 +
+                       '  $full = __GTermResolve $check' + #13#10 +
+                       '  if (-not $full) {' + #13#10 +
+                       '    $ex = New-Object System.UnauthorizedAccessException("Access to the path ''$t'' is denied.")' + #13#10 +
+                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''DirUnauthorizedAccessError'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $t)' + #13#10 +
+                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
+                       '  }' + #13#10 +
+                       '  $root = [System.IO.Path]::GetFullPath($(if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME })).TrimEnd(''\'', ''/'')' + #13#10 +
+                       '  $rel = $full.Substring($root.Length).TrimStart(''\'', ''/'')' + #13#10 +
+                       '  $targetHome = if ($rel) { "home:\$rel" } else { ''home:\'' }' + #13#10 +
+                       '  if ($t -match ''[\*\?]'') {' + #13#10 +
+                       '    $wrel = ($t -replace ''^(?i)home:[\\/]*'', '''').TrimStart(''\'', ''/'')' + #13#10 +
+                       '    $p = @{ Path = "home:\$wrel" }' + #13#10 +
+                       '  } else { $p = @{ LiteralPath = $targetHome } }' + #13#10 +
+                       '  if ($Filter) { $p[''Filter''] = $Filter }' + #13#10 +
+                       '  if ($Force) { $p[''Force''] = $true }' + #13#10 +
+                       '  if ($Recurse) { $p[''Recurse''] = $true }' + #13#10 +
+                       '  if ($Name) { $p[''Name''] = $true }' + #13#10 +
+                       '  Microsoft.PowerShell.Management\Get-ChildItem @p' + #13#10 +
+                       '} | Out-Null' + #13#10 +
+                       'New-Item -Path Function:\New-PSDrive -Options Constant,AllScope -Value {' + #13#10 +
+                       '  [CmdletBinding()] param()' + #13#10 +
+                       '  $ex = New-Object System.UnauthorizedAccessException("Creating new PSDrives is denied in sandbox.")' + #13#10 +
+                       '  $er = New-Object System.Management.Automation.ErrorRecord($ex, ''PSDriveAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)' + #13#10 +
+                       '  $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
+                       '} | Out-Null' + #13#10 +
+                       'New-Item -Path Function:\Remove-PSDrive -Options Constant,AllScope -Value {' + #13#10 +
+                       '  [CmdletBinding()] param()' + #13#10 +
+                       '  $ex = New-Object System.UnauthorizedAccessException("Removing PSDrives is denied in sandbox.")' + #13#10 +
+                       '  $er = New-Object System.Management.Automation.ErrorRecord($ex, ''PSDriveAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)' + #13#10 +
+                       '  $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
+                       '} | Out-Null' + #13#10 +
+                       'New-Item -Path Function:\powershell -Options Constant,AllScope -Value {' + #13#10 +
+                       '  [CmdletBinding()] param()' + #13#10 +
+                       '  $ex = New-Object System.UnauthorizedAccessException("Spawning nested PowerShell processes is denied in sandbox.")' + #13#10 +
+                       '  $er = New-Object System.Management.Automation.ErrorRecord($ex, ''SubshellAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)' + #13#10 +
+                       '  $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
+                       '} | Out-Null' + #13#10 +
+                       'New-Item -Path Function:\powershell.exe -Options Constant,AllScope -Value {' + #13#10 +
+                       '  [CmdletBinding()] param()' + #13#10 +
+                       '  $ex = New-Object System.UnauthorizedAccessException("Spawning nested PowerShell processes is denied in sandbox.")' + #13#10 +
+                       '  $er = New-Object System.Management.Automation.ErrorRecord($ex, ''SubshellAccessDenied'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)' + #13#10 +
+                       '  $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
+                       '} | Out-Null' + #13#10 +
+                       'New-Item -Path Function:\Get-Location -Options Constant,AllScope -Value {' + #13#10 +
+                       '  if ((Microsoft.PowerShell.Management\Get-Location).Drive.Name -ne ''home'') { Microsoft.PowerShell.Management\Set-Location -LiteralPath ''home:\'' -ErrorAction SilentlyContinue }' + #13#10 +
+                       '  $rootHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }' + #13#10 +
+                       '  if ([System.IO.Directory]::GetCurrentDirectory() -ne $rootHome) { [System.IO.Directory]::SetCurrentDirectory($rootHome) }' + #13#10 +
+                       '  Microsoft.PowerShell.Management\Get-Location @args' + #13#10 +
+                       '} | Out-Null' + #13#10 +
+                       'New-Item -Path Function:\Remove-Item -Options Constant,AllScope -Value {' + #13#10 +
+                       '  [CmdletBinding()] param([Parameter(Position=0, ValueFromPipeline=$true)][string]$Path, [string]$LiteralPath, [switch]$Force, [switch]$Recurse)' + #13#10 +
+                       '  $t = if ($LiteralPath) { $LiteralPath } else { $Path }' + #13#10 +
+                       '  if (-not $t) { return }' + #13#10 +
+                       '  if ($t -match ''^(Function:|Alias:|Variable:|Env:|HKLM:|HKCU:|Cert:|WSMan:)'' ) {' + #13#10 +
+                       '    $ex = New-Object System.UnauthorizedAccessException("Access to the path ''$t'' is denied.")' + #13#10 +
+                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''RemoveItemUnauthorizedAccessError'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $t)' + #13#10 +
+                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
+                       '  }' + #13#10 +
+                       '  $full = __GTermResolve $t' + #13#10 +
+                       '  $root = [System.IO.Path]::GetFullPath($(if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME })).TrimEnd(''\'', ''/'')' + #13#10 +
+                       '  if ((-not $full) -or ($full.Length -le $root.Length) -or ($full -match ''(?i)[\\/]Documents([\\/](Windows)?PowerShell|$)'') -or ($full -match ''(?i)[\\/]\.config([\\/]powershell|$)'')) {' + #13#10 +
+                       '    $ex = New-Object System.UnauthorizedAccessException("Access to the path ''$t'' is denied.")' + #13#10 +
+                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''RemoveItemUnauthorizedAccessError'', [System.Management.Automation.ErrorCategory]::PermissionDenied, $t)' + #13#10 +
+                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
+                       '  }' + #13#10 +
+                       '  if ([System.IO.File]::Exists($full)) { [System.IO.File]::Delete($full) }' + #13#10 +
+                       '  elseif ([System.IO.Directory]::Exists($full)) { [System.IO.Directory]::Delete($full, [bool]$Recurse) }' + #13#10 +
+                       '  else {' + #13#10 +
+                       '    $ex = New-Object System.IO.FileNotFoundException("Cannot find path ''$full'' because it does not exist.")' + #13#10 +
+                       '    $er = New-Object System.Management.Automation.ErrorRecord($ex, ''PathNotFound'', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $full)' + #13#10 +
+                       '    $PSCmdlet.ThrowTerminatingError($er)' + #13#10 +
+                       '  }' + #13#10 +
+                       '} | Out-Null' + #13#10 +
+                       'Microsoft.PowerShell.Management\Remove-Item -Path Function:\prompt -Force -ErrorAction SilentlyContinue' + #13#10 +
+                       'New-Item -Path Function:\prompt -Options Constant,AllScope -Value {' + #13#10 +
+                       '  if ((Microsoft.PowerShell.Management\Get-Location).Drive.Name -ne ''home'') { Microsoft.PowerShell.Management\Set-Location -LiteralPath ''home:\'' -ErrorAction SilentlyContinue }' + #13#10 +
+                       '  $rootHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }' + #13#10 +
+                       '  if ([System.IO.Directory]::GetCurrentDirectory() -ne $rootHome) { [System.IO.Directory]::SetCurrentDirectory($rootHome) }' + #13#10 +
+                       '  "PS $($executionContext.SessionState.Path.CurrentLocation)$(''>'' * ($nestedPromptLevel + 1)) "' + #13#10 +
+                       '} | Out-Null' + #13#10;
+  PS_GUI_BLOCKER     = '$global:__GTermPeCache = @{}' + #13#10 +
+                       '$global:__GTermGuiAllow = @(''msiexec.exe'',''regedit.exe'',''rundll32.exe'',''conhost.exe'',''openconsole.exe'',''dllhost.exe'',''werfault.exe'',''consent.exe'')' + #13#10 +
+                       '$global:__GTermStoreGuiAliases = @(''notepad.exe'',''mspaint.exe'',''calc.exe'',''win32calc.exe'',''snippingtool.exe'')' + #13#10 +
+                       '$ExecutionContext.InvokeCommand.PostCommandLookupAction = {' + #13#10 +
+                       '  param($cmdName, $cmdArgs)' + #13#10 +
+                       '  if ($cmdArgs.Command -and ($cmdArgs.Command.CommandType -eq ''Application'')) {' + #13#10 +
+                       '    $p = $cmdArgs.Command.Path' + #13#10 +
+                       '    if ($p -and [System.IO.File]::Exists($p)) {' + #13#10 +
+                       '      $fullP = [System.IO.Path]::GetFullPath($p)' + #13#10 +
+                       '      $leaf = [System.IO.Path]::GetFileName($fullP).ToLowerInvariant()' + #13#10 +
+                       '      $dirP = [System.IO.Path]::GetDirectoryName($fullP).TrimEnd(''\'').ToLowerInvariant()' + #13#10 +
+                       '      $sys32P = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::System).TrimEnd(''\'').ToLowerInvariant()' + #13#10 +
+                       '      $winP = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::Windows).TrimEnd(''\'').ToLowerInvariant()' + #13#10 +
+                       '      if (($global:__GTermGuiAllow -contains $leaf) -and (($dirP -eq $sys32P) -or ($dirP -eq ($winP + ''\syswow64'')) -or ($dirP -eq $winP))) { return }' + #13#10 +
+                       '      $isGui = $false' + #13#10 +
+                       '      try {' + #13#10 +
+                       '        $fi = [System.IO.FileInfo]::new($fullP)' + #13#10 +
+                       '        $cacheKey = $fullP.ToLowerInvariant() + ''|'' + $fi.LastWriteTimeUtc.Ticks' + #13#10 +
+                       '        if ($global:__GTermPeCache.ContainsKey($cacheKey)) {' + #13#10 +
+                       '          $isGui = $global:__GTermPeCache[$cacheKey]' + #13#10 +
+                       '        } else {' + #13#10 +
+                       '          $fs = [System.IO.File]::Open($fullP, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)' + #13#10 +
+                       '          try {' + #13#10 +
+                       '            $dosBuf = [byte[]]::new(64)' + #13#10 +
+                       '            $readDos = $fs.Read($dosBuf, 0, 64)' + #13#10 +
+                       '            if ($readDos -eq 64 -and $dosBuf[0] -eq 0x4D -and $dosBuf[1] -eq 0x5A) {' + #13#10 +
+                       '              $peOff = [System.BitConverter]::ToInt32($dosBuf, 0x3C)' + #13#10 +
+                       '              if ($peOff -ge 64 -and $peOff -le 0x100000 -and ($peOff + 96) -le $fs.Length) {' + #13#10 +
+                       '                [void]$fs.Seek($peOff, [System.IO.SeekOrigin]::Begin)' + #13#10 +
+                       '                $peBuf = [byte[]]::new(128)' + #13#10 +
+                       '                $readPe = $fs.Read($peBuf, 0, 128)' + #13#10 +
+                       '                if ($readPe -ge 96) {' + #13#10 +
+                       '                  $peSig = [System.BitConverter]::ToUInt32($peBuf, 0)' + #13#10 +
+                       '                  if ($peSig -eq 0x00004550) {' + #13#10 +
+                       '                    $subsys = [System.BitConverter]::ToUInt16($peBuf, 24 + 68)' + #13#10 +
+                       '                    $isGui = ($subsys -eq 2)' + #13#10 +
+                       '                  }' + #13#10 +
+                       '                }' + #13#10 +
+                       '              }' + #13#10 +
+                       '            }' + #13#10 +
+                       '          } finally {' + #13#10 +
+                       '            $fs.Close()' + #13#10 +
+                       '          }' + #13#10 +
+                       '          if ($global:__GTermPeCache.Count -gt 512) { $global:__GTermPeCache.Clear() }' + #13#10 +
+                       '          $global:__GTermPeCache[$cacheKey] = $isGui' + #13#10 +
+                       '        }' + #13#10 +
+                       '      } catch {' + #13#10 +
+                       '        if ($global:__GTermStoreGuiAliases -contains $leaf) { $isGui = $true }' + #13#10 +
+                       '      }' + #13#10 +
+                       '      if ($isGui -and ($env:GTERM_GUI_POLICY -eq ''warn'')) {' + #13#10 +
+                       '        [Console]::WriteLine("[GTermBox Warning] ''" + $cmdName + "'' is a graphical (GUI) application. GUI windows are isolated on the background sandbox desktop.")' + #13#10 +
+                       '      }' + #13#10 +
+                       '    }' + #13#10 +
+                       '  }' + #13#10 +
+                       '}' + #13#10;
+var
+  ProfileDir5: string;
+  ProfileFile5: string;
+  ProfileDir7: string;
+  ProfileFile7: string;
+  ProfileDirLinux: string;
+  ProfileFileLinux: string;
+  SL: TStringList;
+  MustRestrict: Boolean;
+  EnvVar: string;
+  ProfileContent: string;
+{$IFDEF MSWINDOWS}
+  Attr5, Attr7: DWORD;
+{$ENDIF}
+begin
+  ProfileDir5  := TPath.Combine(AWorkingDir, 'Documents' + PathDelim + 'WindowsPowerShell');
+  ProfileFile5 := TPath.Combine(ProfileDir5,  'Microsoft.PowerShell_profile.ps1');
+  ProfileDir7  := TPath.Combine(AWorkingDir, 'Documents' + PathDelim + 'PowerShell');
+  ProfileFile7 := TPath.Combine(ProfileDir7,  'Microsoft.PowerShell_profile.ps1');
+  ProfileDirLinux  := TPath.Combine(AWorkingDir, '.config' + PathDelim + 'powershell');
+  ProfileFileLinux := TPath.Combine(ProfileDirLinux, 'Microsoft.PowerShell_profile.ps1');
+
+  MustRestrict := False;
+  if FSandboxMode = smStandard then
+    MustRestrict := True
+  else
+  begin
+    for EnvVar in AExtraEnv do
+      if SameText(EnvVar, 'GTERM_RESTRICT_PS=1') then
+      begin
+        MustRestrict := True;
+        Break;
+      end;
+  end;
+
+  ForceDirectories(ProfileDir5);
+  ForceDirectories(ProfileDir7);
+  ForceDirectories(ProfileDirLinux);
+
+{$IFDEF MSWINDOWS}
+  Attr5 := GetFileAttributesW(PWideChar(ProfileFile5));
+  if (Attr5 <> INVALID_FILE_ATTRIBUTES) and ((Attr5 and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then
+    Exit;
+  Attr7 := GetFileAttributesW(PWideChar(ProfileFile7));
+  if (Attr7 <> INVALID_FILE_ATTRIBUTES) and ((Attr7 and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then
+    Exit;
+{$ENDIF}
+
+  ProfileContent := PS_GUI_BLOCKER;
+  if MustRestrict then
+    ProfileContent := ProfileContent + PS_PROFILE_CONTENT;
+
+  SL := TStringList.Create;
+  try
+    SL.Text := ProfileContent;
+    if (not FileExists(ProfileFile5)) or (TFile.ReadAllText(ProfileFile5, TEncoding.UTF8) <> ProfileContent) then
+    begin
+{$IFDEF MSWINDOWS}
+      SetFileAttributesW(PWideChar(ProfileFile5), FILE_ATTRIBUTE_NORMAL);
+{$ELSE}
+      fpChmod(ProfileFile5, &644);
+{$ENDIF}
+      SL.SaveToFile(ProfileFile5, TEncoding.UTF8);
+      Logger.Info(Format('[ConPTY] PS profile updated: %s', [ProfileFile5]));
+    end;
+{$IFDEF MSWINDOWS}
+    SetFileAttributesW(PWideChar(ProfileFile5), FILE_ATTRIBUTE_READONLY);
+{$ELSE}
+    fpChmod(ProfileFile5, &444);
+{$ENDIF}
+    if (not FileExists(ProfileFile7)) or (TFile.ReadAllText(ProfileFile7, TEncoding.UTF8) <> ProfileContent) then
+    begin
+{$IFDEF MSWINDOWS}
+      SetFileAttributesW(PWideChar(ProfileFile7), FILE_ATTRIBUTE_NORMAL);
+{$ELSE}
+      fpChmod(ProfileFile7, &644);
+{$ENDIF}
+      SL.SaveToFile(ProfileFile7, TEncoding.UTF8);
+      Logger.Info(Format('[ConPTY] PS7 profile updated: %s', [ProfileFile7]));
+    end;
+{$IFDEF MSWINDOWS}
+    SetFileAttributesW(PWideChar(ProfileFile7), FILE_ATTRIBUTE_READONLY);
+{$ELSE}
+    fpChmod(ProfileFile7, &444);
+{$ENDIF}
+    if (not FileExists(ProfileFileLinux)) or (TFile.ReadAllText(ProfileFileLinux, TEncoding.UTF8) <> ProfileContent) then
+    begin
+{$IFNDEF MSWINDOWS}
+      fpChmod(ProfileFileLinux, &644);
+{$ENDIF}
+      SL.SaveToFile(ProfileFileLinux, TEncoding.UTF8);
+      Logger.Info(Format('[ConPTY] Linux PS profile updated: %s', [ProfileFileLinux]));
+    end;
+{$IFNDEF MSWINDOWS}
+    fpChmod(ProfileFileLinux, &444);
+{$ENDIF}
+  finally
+    SL.Free;
+  end;
+
+{$IFDEF MSWINDOWS}
+  if FAppContainerSid <> nil then
+  begin
+    GrantDirAccessToAppContainer(ProfileDir5, False);
+    GrantDirAccessToAppContainer(ProfileDir7, False);
+  end;
+{$ENDIF}
+end;
+
+initialization
+{$IFDEF MSWINDOWS}
+  GSandboxDesktopLock := TCriticalSection.Create;
+  GUserDesktops := TDictionary<string, TSandboxDesktopEntry>.Create;
+{$ENDIF}
+
+finalization
+{$IFDEF MSWINDOWS}
+  CleanupDesktops;
+{$ENDIF}
 
 end.

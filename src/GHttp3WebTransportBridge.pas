@@ -23,9 +23,12 @@
 }
 unit GHttp3WebTransportBridge;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows,
   Winapi.WinSock2,
   System.SysUtils,
@@ -33,6 +36,14 @@ uses
   System.StrUtils,
   System.SyncObjs,
   System.Generics.Collections,
+{$ELSE}
+  SysUtils,
+  Classes,
+  StrUtils,
+  SyncObjs,
+  Generics.Collections,
+  GPlatformCompat,
+{$ENDIF}
   GLogger,
   GJWTManager,
   GRequest,
@@ -163,6 +174,7 @@ begin
 end;
 
 function IsMsQuicDllAvailable(out AErrorDetails: string; ATlsProvider: TTlsProvider): Boolean;
+{$IFDEF MSWINDOWS}
 var
   ExeDir, MsQuicDllName, MsQuicPath, LsQpackPath: string;
   HMsQuic, HLsQpack: HMODULE;
@@ -249,6 +261,73 @@ begin
     SetErrorMode(OldErrorMode);
   end;
 end;
+{$ELSE}
+type
+  TMsQuicOpenVerProbeFn = function(Version: Cardinal; out ApiTable: Pointer): Cardinal; cdecl;
+  TMsQuicCloseProbeFn = procedure(ApiTable: Pointer); cdecl;
+var
+  ExeDir, LsQpackPath: string;
+  HMsQuic, HLsQpack: TGLibHandle;
+  OpenVerPtr, ClosePtr: Pointer;
+  ApiTable: Pointer;
+  Status: Cardinal;
+begin
+  Result := False;
+  AErrorDetails := '';
+
+  HMsQuic := GLoadSharedLibrary('libmsquic.so.2', True);
+  if HMsQuic = 0 then
+  begin
+    AErrorDetails := 'Failed to load libmsquic.so.2';
+    Exit;
+  end;
+
+  OpenVerPtr := GGetSharedProcAddress(HMsQuic, 'MsQuicOpenVersion');
+  ClosePtr := GGetSharedProcAddress(HMsQuic, 'MsQuicClose');
+  if OpenVerPtr = nil then
+  begin
+    AErrorDetails := 'libmsquic.so.2 does not export MsQuicOpenVersion';
+    Exit;
+  end;
+
+  ApiTable := nil;
+  Status := TMsQuicOpenVerProbeFn(OpenVerPtr)(2, ApiTable);
+  if Int32(Status) > 0 then
+  begin
+    AErrorDetails := Format('MsQuicOpenVersion failed with POSIX status %d', [Int32(Status)]);
+    Exit;
+  end;
+  if (ClosePtr <> nil) and (ApiTable <> nil) then
+    TMsQuicCloseProbeFn(ClosePtr)(ApiTable);
+
+  ExeDir := ExcludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
+  if FileExists(ExeDir + '/libls-qpack.so') then
+    LsQpackPath := ExeDir + '/libls-qpack.so'
+  else if FileExists('/home/ghttps/work/libs/libls-qpack.so') then
+    LsQpackPath := '/home/ghttps/work/libs/libls-qpack.so'
+  else
+    LsQpackPath := 'libls-qpack.so';
+
+  HLsQpack := GLoadSharedLibrary(LsQpackPath, False);
+  if HLsQpack = 0 then
+  begin
+    AErrorDetails := Format('Failed to load %s', [LsQpackPath]);
+    Exit;
+  end;
+  try
+    if (GGetSharedProcAddress(HLsQpack, 'lsqpack_enc_init') = nil) or
+       (GGetSharedProcAddress(HLsQpack, 'lsqpack_dec_init') = nil) then
+    begin
+      AErrorDetails := Format('%s does not export required ls-qpack entry points', [LsQpackPath]);
+      Exit;
+    end;
+  finally
+    GFreeSharedLibrary(HLsQpack);
+  end;
+
+  Result := True;
+end;
+{$ENDIF}
 
 constructor THttp3WebTransportBridge.Create(
   ALock: TCriticalSection;
@@ -543,13 +622,21 @@ begin
     end;
 
     FillChar(RemoteAddr, SizeOf(RemoteAddr), 0);
+{$IFDEF MSWINDOWS}
     Request := TRequest.Create(INVALID_SOCKET, RemoteAddr, FMaxRequestHederSizePtr^, FMaxRequestSizePtr^);
+{$ELSE}
+    Request := TRequest.Create(INVALID_GSOCKET, RemoteAddr, FMaxRequestHederSizePtr^, FMaxRequestSizePtr^);
+{$ENDIF}
     Request.ClientCertificate := AClientCert;
     if Assigned(FAllowedFileExtensions) and (FAllowedFileExtensions.Count > 0) then
       Request.AllowedFileExtensions.Assign(FAllowedFileExtensions);
     if Assigned(FBlockedMimeTypes) and (FBlockedMimeTypes.Count > 0) then
       Request.BlockedMimeTypes.Assign(FBlockedMimeTypes);
+{$IFDEF MSWINDOWS}
     Response := TResponse.Create(INVALID_SOCKET);
+{$ELSE}
+    Response := TResponse.Create(INVALID_GSOCKET);
+{$ENDIF}
     try
       Request.RequestInfo.ParseRequestLine(AMethod + ' ' + APath + ' HTTP/1.1');
       AuthHeader := '';

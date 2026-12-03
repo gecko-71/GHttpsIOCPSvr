@@ -23,13 +23,23 @@
 }
 unit GOpenSslApi;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows,
   System.SysUtils,
   System.IOUtils,
   System.SyncObjs;
+{$ELSE}
+  SysUtils,
+  Classes,
+  SyncObjs,
+  dl,
+  GPlatformCompat;
+{$ENDIF}
 
 const
   SSL_ERROR_NONE = 0;
@@ -94,6 +104,9 @@ type
   TOpenSslAlpnSelectCb = function(Ssl: PSSL; OutProto: PPByte; OutLen: PByte;
     InProto: PByte; InLen: Cardinal; Arg: Pointer): Integer; cdecl;
   TOpenSslFreeElementProc = procedure(Element: Pointer); cdecl;
+{$IFDEF LINUX}
+  TOpenSslPasswdCb = function(Buf: PAnsiChar; Size: Integer; RwFlag: Integer; UserData: Pointer): Integer; cdecl;
+{$ENDIF}
 
 var
   OsslOpenSSLVersion: function(VersionType: Integer): PAnsiChar; cdecl = nil;
@@ -104,7 +117,11 @@ var
 
   OsslSslCtxNew: function(Meth: PSSL_METHOD): PSSL_CTX; cdecl = nil;
   OsslSslCtxFree: procedure(Ctx: PSSL_CTX); cdecl = nil;
+{$IFDEF MSWINDOWS}
   OsslSslCtxCtrl: function(Ctx: PSSL_CTX; Cmd: Integer; Larg: LongInt; Parg: Pointer): LongInt; cdecl = nil;
+{$ELSE}
+  OsslSslCtxCtrl: function(Ctx: PSSL_CTX; Cmd: Integer; Larg: NativeInt; Parg: Pointer): NativeInt; cdecl = nil;
+{$ENDIF}
   OsslSslCtxSetOptions: function(Ctx: PSSL_CTX; Options: UInt64): UInt64; cdecl = nil;
   OsslSslCtxClearOptions: function(Ctx: PSSL_CTX; Options: UInt64): UInt64; cdecl = nil;
   OsslSslCtxSetCipherList: function(Ctx: PSSL_CTX; Str: PAnsiChar): Integer; cdecl = nil;
@@ -117,6 +134,9 @@ var
   OsslSslCtxUsePrivateKey: function(Ctx: PSSL_CTX; PKey: PEVP_PKEY): Integer; cdecl = nil;
   OsslSslCtxUseCertificateChainFile: function(Ctx: PSSL_CTX; FileName: PAnsiChar): Integer; cdecl = nil;
   OsslSslCtxUsePrivateKeyFile: function(Ctx: PSSL_CTX; FileName: PAnsiChar; FileType: Integer): Integer; cdecl = nil;
+{$IFDEF LINUX}
+  OsslSslCtxSetDefaultPasswdCb: procedure(Ctx: PSSL_CTX; Cb: TOpenSslPasswdCb); cdecl = nil;
+{$ENDIF}
   OsslSslCtxSetDefaultPasswdCbUserdata: procedure(Ctx: PSSL_CTX; UserData: Pointer); cdecl = nil;
   OsslSslCtxCheckPrivateKey: function(Ctx: PSSL_CTX): Integer; cdecl = nil;
   OsslSslCtxSetAlpnSelectCb: procedure(Ctx: PSSL_CTX; Cb: TOpenSslAlpnSelectCb; Arg: Pointer); cdecl = nil;
@@ -136,7 +156,14 @@ var
   OsslSslGet0AlpnSelected: procedure(Ssl: PSSL; out Data: PByte; out Len: Cardinal); cdecl = nil;
   OsslSslSetAlpnProtos: function(Ssl: PSSL; Protos: PByte; ProtosLen: Cardinal): Integer; cdecl = nil;
   OsslSslGet1PeerCertificate: function(Ssl: PSSL): PX509; cdecl = nil;
+{$IFDEF MSWINDOWS}
   OsslSslSessionReused: function(Ssl: PSSL): LongInt; cdecl = nil;
+  OsslSslGetVerifyResult: function(Ssl: PSSL): LongInt; cdecl = nil;
+{$ELSE}
+  OsslSslSessionReused: function(Ssl: PSSL): NativeInt; cdecl = nil;
+  OsslSslGetVerifyResult: function(Ssl: PSSL): NativeInt; cdecl = nil;
+{$ENDIF}
+  OsslX509NameOneline: function(Name: PX509_NAME; Buf: PAnsiChar; Size: Integer): PAnsiChar; cdecl = nil;
 
   OsslBioSMem: function: PBIO_METHOD; cdecl = nil;
   OsslBioNew: function(BioType: PBIO_METHOD): PBIO; cdecl = nil;
@@ -147,10 +174,18 @@ var
   OsslBioCtrlPending: function(Bio: PBIO): NativeUInt; cdecl = nil;
 
   OsslX509StoreAddCert: function(Store: PX509_STORE; Cert: PX509): Integer; cdecl = nil;
+{$IFDEF MSWINDOWS}
   OsslD2iX509: function(CertPtr: PX509_Ptr; InPtr: PPByte; Len: LongInt): PX509; cdecl = nil;
+{$ELSE}
+  OsslD2iX509: function(CertPtr: PX509_Ptr; InPtr: PPByte; Len: NativeInt): PX509; cdecl = nil;
+{$ENDIF}
   OsslI2dX509: function(Cert: PX509; OutPtr: PPByte): Integer; cdecl = nil;
   OsslX509Free: procedure(Cert: PX509); cdecl = nil;
+{$IFDEF MSWINDOWS}
   OsslD2iAutoPrivateKey: function(KeyPtr: PEVP_PKEY_Ptr; InPtr: PPByte; Len: LongInt): PEVP_PKEY; cdecl = nil;
+{$ELSE}
+  OsslD2iAutoPrivateKey: function(KeyPtr: PEVP_PKEY_Ptr; InPtr: PPByte; Len: NativeInt): PEVP_PKEY; cdecl = nil;
+{$ENDIF}
   OsslEvpPkeyFree: procedure(PKey: PEVP_PKEY); cdecl = nil;
   OsslD2iPkcs12Bio: function(Bio: PBIO; P12Ptr: Pointer): PPKCS12; cdecl = nil;
   OsslI2dPkcs12Bio: function(Bio: PBIO; P12: PPKCS12): Integer; cdecl = nil;
@@ -164,6 +199,9 @@ var
   OsslX509CmpTime: function(const S: PASN1_TIME; CmpTime: PInt64): Integer; cdecl = nil;
   OsslAsn1TimeDiff: function(var PDay: Integer; var PSec: Integer; const FromTime: PASN1_TIME; const ToTime: PASN1_TIME): Integer; cdecl = nil;
   OsslX509Get0Pubkey: function(const X: PX509): PEVP_PKEY; cdecl = nil;
+{$IFDEF LINUX}
+  OsslX509Verify: function(A: PX509; R: PEVP_PKEY): Integer; cdecl = nil;
+{$ENDIF}
   OsslEvpPkeyGetBaseId: function(const PKey: PEVP_PKEY): Integer; cdecl = nil;
   OsslEvpPkeyGetBits: function(const PKey: PEVP_PKEY): Integer; cdecl = nil;
   OsslX509CheckPrivateKey: function(const X: PX509; const PKey: PEVP_PKEY): Integer; cdecl = nil;
@@ -179,8 +217,13 @@ var
   OsslSkFree: procedure(Stack: PSTACK_OF_X509); cdecl = nil;
   OsslSkPopFree: procedure(Stack: PSTACK_OF_X509; FreeFunc: TOpenSslFreeElementProc); cdecl = nil;
 
+{$IFDEF MSWINDOWS}
   OsslErrGetError: function: Cardinal; cdecl = nil;
   OsslErrErrorStringN: procedure(ErrCode: Cardinal; Buf: PAnsiChar; Len: NativeUInt); cdecl = nil;
+{$ELSE}
+  OsslErrGetError: function: NativeUInt; cdecl = nil;
+  OsslErrErrorStringN: procedure(ErrCode: NativeUInt; Buf: PAnsiChar; Len: NativeUInt); cdecl = nil;
+{$ENDIF}
   OsslErrClearError: procedure; cdecl = nil;
   OsslCryptoFree: procedure(Ptr: Pointer; FileName: PAnsiChar; LineNo: Integer); cdecl = nil;
 
@@ -194,6 +237,12 @@ procedure ClearOpenSslErrors;
 
 implementation
 
+{$IFDEF LINUX}
+type
+  HMODULE = NativeUInt;
+  DWORD = Cardinal;
+{$ENDIF}
+
 var
   GLoadLock: TCriticalSection = nil;
   GCryptoLib: HMODULE = 0;
@@ -201,6 +250,7 @@ var
   GOpenSslLoaded: Boolean = False;
   GLastLoadError: string = '';
 
+{$IFDEF MSWINDOWS}
 function LoadDllFromSearchPaths(const ADllName: string): HMODULE;
 var
   ExeDir: string;
@@ -230,6 +280,7 @@ begin
   end;
   Result := LoadLibraryW(PWideChar(ADllName));
 end;
+{$ENDIF}
 
 procedure SetProcPtr(out ATarget; APtr: Pointer);
 begin
@@ -240,7 +291,11 @@ procedure BindProc(AModule: HMODULE; const AName: PAnsiChar; out ATarget; var AM
 var
   P: Pointer;
 begin
+{$IFDEF MSWINDOWS}
   P := GetProcAddress(AModule, AName);
+{$ELSE}
+  P := dlsym(Pointer(AModule), AName);
+{$ENDIF}
   Pointer(ATarget) := P;
   if P = nil then
   begin
@@ -255,8 +310,14 @@ var
   CryptoName: string;
   SslName: string;
   Missing: string;
+{$IFDEF MSWINDOWS}
   SysErr: DWORD;
+{$ENDIF}
   TmpPtr: Pointer;
+{$IFDEF LINUX}
+  ErrPtr: PAnsiChar;
+  ErrText: string;
+{$ENDIF}
 begin
   if GOpenSslLoaded then
     Exit(True);
@@ -271,6 +332,7 @@ begin
 
     GLastLoadError := '';
     Missing := '';
+{$IFDEF MSWINDOWS}
     {$IFDEF WIN64}
     CryptoName := 'libcrypto-3-x64.dll';
     SslName := 'libssl-3-x64.dll';
@@ -300,6 +362,38 @@ begin
         Exit(False);
       end;
     end;
+{$ELSE}
+    CryptoName := 'libcrypto.so.3';
+    SslName := 'libssl.so.3';
+    if GCryptoLib = 0 then
+    begin
+      GCryptoLib := NativeUInt(dlopen(PAnsiChar(AnsiString(CryptoName)), RTLD_NOW or RTLD_GLOBAL));
+      if GCryptoLib = 0 then
+      begin
+        ErrPtr := dlerror;
+        if ErrPtr <> nil then
+          ErrText := string(ErrPtr)
+        else
+          ErrText := 'dlopen failed';
+        GLastLoadError := Format('Failed to load %s (%s)', [CryptoName, ErrText]);
+        Exit(False);
+      end;
+    end;
+    if GSslLib = 0 then
+    begin
+      GSslLib := NativeUInt(dlopen(PAnsiChar(AnsiString(SslName)), RTLD_NOW));
+      if GSslLib = 0 then
+      begin
+        ErrPtr := dlerror;
+        if ErrPtr <> nil then
+          ErrText := string(ErrPtr)
+        else
+          ErrText := 'dlopen failed';
+        GLastLoadError := Format('Failed to load %s (%s)', [SslName, ErrText]);
+        Exit(False);
+      end;
+    end;
+{$ENDIF}
 
     BindProc(GCryptoLib, 'OpenSSL_version', OsslOpenSSLVersion, Missing);
     BindProc(GSslLib, 'OPENSSL_init_ssl', OsslInitSsl, Missing);
@@ -322,6 +416,9 @@ begin
     BindProc(GSslLib, 'SSL_CTX_use_PrivateKey', OsslSslCtxUsePrivateKey, Missing);
     BindProc(GSslLib, 'SSL_CTX_use_certificate_chain_file', OsslSslCtxUseCertificateChainFile, Missing);
     BindProc(GSslLib, 'SSL_CTX_use_PrivateKey_file', OsslSslCtxUsePrivateKeyFile, Missing);
+{$IFDEF LINUX}
+    BindProc(GSslLib, 'SSL_CTX_set_default_passwd_cb', OsslSslCtxSetDefaultPasswdCb, Missing);
+{$ENDIF}
     BindProc(GSslLib, 'SSL_CTX_set_default_passwd_cb_userdata', OsslSslCtxSetDefaultPasswdCbUserdata, Missing);
     BindProc(GSslLib, 'SSL_CTX_check_private_key', OsslSslCtxCheckPrivateKey, Missing);
     BindProc(GSslLib, 'SSL_CTX_set_alpn_select_cb', OsslSslCtxSetAlpnSelectCb, Missing);
@@ -342,9 +439,15 @@ begin
     BindProc(GSslLib, 'SSL_set_alpn_protos', OsslSslSetAlpnProtos, Missing);
     BindProc(GSslLib, 'SSL_session_reused', OsslSslSessionReused, Missing);
 
+{$IFDEF MSWINDOWS}
     TmpPtr := GetProcAddress(GSslLib, 'SSL_get1_peer_certificate');
     if TmpPtr = nil then
       TmpPtr := GetProcAddress(GSslLib, 'SSL_get_peer_certificate');
+{$ELSE}
+    TmpPtr := dlsym(Pointer(GSslLib), 'SSL_get1_peer_certificate');
+    if TmpPtr = nil then
+      TmpPtr := dlsym(Pointer(GSslLib), 'SSL_get_peer_certificate');
+{$ENDIF}
     SetProcPtr(OsslSslGet1PeerCertificate, TmpPtr);
     if TmpPtr = nil then
     begin
@@ -379,12 +482,17 @@ begin
     BindProc(GCryptoLib, 'X509_cmp_time', OsslX509CmpTime, Missing);
     BindProc(GCryptoLib, 'ASN1_TIME_diff', OsslAsn1TimeDiff, Missing);
     BindProc(GCryptoLib, 'X509_get0_pubkey', OsslX509Get0Pubkey, Missing);
+{$IFDEF LINUX}
+    BindProc(GCryptoLib, 'X509_verify', OsslX509Verify, Missing);
+{$ENDIF}
     BindProc(GCryptoLib, 'EVP_PKEY_get_base_id', OsslEvpPkeyGetBaseId, Missing);
     BindProc(GCryptoLib, 'EVP_PKEY_get_bits', OsslEvpPkeyGetBits, Missing);
     BindProc(GCryptoLib, 'X509_check_private_key', OsslX509CheckPrivateKey, Missing);
     BindProc(GCryptoLib, 'X509_get_subject_name', OsslX509GetSubjectName, Missing);
     BindProc(GCryptoLib, 'X509_get_issuer_name', OsslX509GetIssuerName, Missing);
+    BindProc(GCryptoLib, 'X509_NAME_oneline', OsslX509NameOneline, Missing);
     BindProc(GCryptoLib, 'X509_NAME_cmp', OsslX509NameCmp, Missing);
+    BindProc(GSslLib, 'SSL_get_verify_result', OsslSslGetVerifyResult, Missing);
     BindProc(GCryptoLib, 'X509_digest', OsslX509Digest, Missing);
     BindProc(GCryptoLib, 'EVP_sha256', OsslEvpSha256, Missing);
     BindProc(GCryptoLib, 'EVP_sha1', OsslEvpSha1, Missing);
@@ -445,7 +553,11 @@ end;
 
 function GetLastOpenSslErrorString: string;
 var
+{$IFDEF MSWINDOWS}
   ErrCode: Cardinal;
+{$ELSE}
+  ErrCode: NativeUInt;
+{$ENDIF}
   Buf: array[0..511] of AnsiChar;
   Msg: string;
 begin

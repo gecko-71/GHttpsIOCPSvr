@@ -33,5 +33,6 @@
     <File Path="src\GWebSocket.pas"/>
     <File Path="src\OverlappedExPool.pas"/>
     <File Path="src\WinApiAdditions.pas"/>
+    <File Path="src\GPlatformCompat.pas"/>
   </ProjectSortOrder>
 </BorlandProject>

@@ -23,18 +23,34 @@
 }
 unit MtlsClientUtils;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
 interface
 
 uses
+  {$IFDEF FPC}
+  SysUtils,
+  Classes,
+  {$ELSE}
   System.SysUtils,
   System.Classes,
+  {$ENDIF}
   System.IOUtils,
+  GPlatformCompat,
+  WinApiAdditions,
+  {$IFDEF MSWINDOWS}
   System.Net.URLClient,
   System.Net.HttpClient,
   System.Net.HttpClientComponent,
   Winapi.Windows,
   Winapi.Winsock2,
-  WinApiAdditions,
+  {$ELSE}
+  Sockets,
+  NetDB,
+  BaseUnix,
+  {$ENDIF}
   GOpenSslApi;
 
 type
@@ -52,8 +68,13 @@ function SendMtlsRequest(const ServerHost: string; ServerPort: Word; const Path,
 implementation
 
 uses
+  {$IFDEF FPC}
+  Math;
+  {$ELSE}
   System.Math;
+  {$ENDIF}
 
+{$IFDEF MSWINDOWS}
 type
   CRYPT_DATA_BLOB = record
     cbData: DWORD;
@@ -121,7 +142,7 @@ var
 begin
   Result := '';
   if (PfxPath = '') or not FileExists(PfxPath) then Exit;
-  PfxBytes := TFile.ReadAllBytes(PfxPath);
+  PfxBytes := TFile.ReadAllBytes({$IFDEF FPC}AnsiString(UTF8Encode(PfxPath)){$ELSE}PfxPath{$ENDIF});
   if Length(PfxBytes) = 0 then Exit;
 
   Blob.cbData := Length(PfxBytes);
@@ -154,8 +175,26 @@ begin
     CertCloseStore(PfxStore, 0);
   end;
 end;
+{$ELSE}
+function EnsurePfxInStore(const PfxPath, Password: string): string;
+begin
+  Result := '';
+end;
+{$ENDIF}
 
-function FlushOsslWBioToSocket(ASock: TSocket; AWBio: PBIO): Boolean;
+{$IFDEF MSWINDOWS}
+type
+  TMtlsSock = TSocket;
+const
+  MTLS_INVALID_SOCK = INVALID_SOCKET;
+{$ELSE}
+type
+  TMtlsSock = LongInt;
+const
+  MTLS_INVALID_SOCK = -1;
+{$ENDIF}
+
+function FlushOsslWBioToSocket(ASock: TMtlsSock; AWBio: PBIO): Boolean;
 var
   Buf: array[0..16383] of Byte;
   Pending: NativeUInt;
@@ -175,7 +214,11 @@ begin
     SentTotal := 0;
     while SentTotal < ReadNow do
     begin
+{$IFDEF MSWINDOWS}
       SentNow := send(ASock, Buf[SentTotal], ReadNow - SentTotal, 0);
+{$ELSE}
+      SentNow := fpSend(ASock, @Buf[SentTotal], ReadNow - SentTotal, 0);
+{$ENDIF}
       if SentNow <= 0 then
         Exit(False);
       Inc(SentTotal, SentNow);
@@ -183,11 +226,15 @@ begin
   end;
 end;
 
-function FeedOsslSocketToRBio(ASock: TSocket; ARBio: PBIO): Integer;
+function FeedOsslSocketToRBio(ASock: TMtlsSock; ARBio: PBIO): Integer;
 var
   Buf: array[0..16383] of Byte;
 begin
+{$IFDEF MSWINDOWS}
   Result := recv(ASock, Buf[0], SizeOf(Buf), 0);
+{$ELSE}
+  Result := fpRecv(ASock, @Buf[0], SizeOf(Buf), 0);
+{$ENDIF}
   if Result > 0 then
     OsslBioWrite(ARBio, @Buf[0], Result);
 end;
@@ -208,7 +255,7 @@ begin
   if (PfxPath = '') or (not FileExists(PfxPath)) then
     Exit(True);
 
-  PfxBytes := TFile.ReadAllBytes(PfxPath);
+  PfxBytes := TFile.ReadAllBytes({$IFDEF FPC}AnsiString(UTF8Encode(PfxPath)){$ELSE}PfxPath{$ENDIF});
   if Length(PfxBytes) = 0 then
   begin
     AErrMsg := 'Empty PFX file: ' + PfxPath;
@@ -292,14 +339,21 @@ var
   Ctx: PSSL_CTX;
   Ssl: PSSL;
   RBio, WBio: PBIO;
+{$IFDEF MSWINDOWS}
   WsaData: TWSAData;
   NeedWsaCleanup: Boolean;
-  Sock: TSocket;
   Addr: TSockAddrIn;
-  HostResolved: AnsiString;
   HostEnt: PHostEnt;
   InAddr: UInt32;
   TimeoutMs: DWORD;
+{$ELSE}
+  Addr: TInetSockAddr;
+  HostEntry: THostEntry;
+  NetAddr: in_addr;
+  Tv: TTimeVal;
+{$ENDIF}
+  Sock: TMtlsSock;
+  HostResolved: AnsiString;
   Ret: Integer;
   SslErr: Integer;
   Iter: Integer;
@@ -331,13 +385,15 @@ begin
     Exit;
   end;
 
+{$IFDEF MSWINDOWS}
   NeedWsaCleanup := False;
   if WSAStartup(MAKEWORD(2, 2), WsaData) = 0 then
     NeedWsaCleanup := True;
+{$ENDIF}
 
   Ctx := nil;
   Ssl := nil;
-  Sock := INVALID_SOCKET;
+  Sock := MTLS_INVALID_SOCK;
   try
     ClearOpenSslErrors;
     Ctx := OsslSslCtxNew(OsslTlsClientMethod());
@@ -359,6 +415,7 @@ begin
     else
       HostResolved := AnsiString(Trim(ServerHost));
 
+{$IFDEF MSWINDOWS}
     InAddr := inet_addr(PAnsiChar(HostResolved));
     if InAddr = INADDR_NONE then
     begin
@@ -392,6 +449,44 @@ begin
       Result.ErrorMessage := 'TCP connect failed: ' + IntToStr(WSAGetLastError);
       Exit;
     end;
+{$ELSE}
+    NetAddr := StrToNetAddr(AnsiString(UTF8Encode(string(HostResolved))));
+    if (NetAddr.s_addr = 0) and (string(HostResolved) <> '0.0.0.0') then
+    begin
+      if ResolveHostByName(AnsiString(UTF8Encode(string(HostResolved))), HostEntry) then
+        NetAddr := HostEntry.Addr
+      else if GSameTextASCII(string(HostResolved), 'localhost') then
+        NetAddr := StrToNetAddr(AnsiString('127.0.0.1'))
+      else
+      begin
+        Result.ErrorMessage := 'Failed to resolve host: ' + string(HostResolved);
+        Exit;
+      end;
+    end;
+
+    Sock := fpSocket(AF_INET, SOCK_STREAM, 0);
+    if Sock < 0 then
+    begin
+      Result.ErrorMessage := 'Socket creation failed: ' + GFormat('%d', [socketerror]);
+      Exit;
+    end;
+
+    Tv.tv_sec := 5;
+    Tv.tv_usec := 0;
+    fpSetSockOpt(Sock, SOL_SOCKET, SO_RCVTIMEO, @Tv, SizeOf(Tv));
+    fpSetSockOpt(Sock, SOL_SOCKET, SO_SNDTIMEO, @Tv, SizeOf(Tv));
+
+    FillChar(Addr, SizeOf(Addr), 0);
+    Addr.sin_family := AF_INET;
+    Addr.sin_port := htons(ServerPort);
+    Addr.sin_addr := NetAddr;
+
+    if fpConnect(Sock, @Addr, SizeOf(Addr)) <> 0 then
+    begin
+      Result.ErrorMessage := 'TCP connect failed: ' + GFormat('%d', [socketerror]);
+      Exit;
+    end;
+{$ENDIF}
 
     Ssl := OsslSslNew(Ctx);
     if Ssl = nil then
@@ -439,7 +534,7 @@ begin
       Exit;
     end;
 
-    if SameText(Method, 'POST') then
+    if GSameTextASCII(Method, 'POST') then
     begin
       BodyBytes := TEncoding.UTF8.GetBytes(PostData);
       ReqText := AnsiString(Format('POST %s HTTP/1.1'#13#10'Host: %s:%d'#13#10'Content-Type: application/json'#13#10'Content-Length: %d'#13#10'Connection: close'#13#10#13#10,
@@ -530,9 +625,11 @@ begin
     begin
       Space2 := Pos(' ', Copy(FirstLine, Space1 + 1, MaxInt));
       if Space2 > 0 then
-        Result.StatusCode := StrToIntDef(Copy(FirstLine, Space1 + 1, Space2 - 1), 0)
+        Val(Copy(FirstLine, Space1 + 1, Space2 - 1), Result.StatusCode, Ret)
       else
-        Result.StatusCode := StrToIntDef(Copy(FirstLine, Space1 + 1, MaxInt), 0);
+        Val(Copy(FirstLine, Space1 + 1, MaxInt), Result.StatusCode, Ret);
+      if Ret <> 0 then
+        Result.StatusCode := 0;
     end;
 
     Result.Success := (Result.StatusCode >= 200) and (Result.StatusCode < 300);
@@ -541,21 +638,32 @@ begin
   finally
     if Ssl <> nil then
       OsslSslFree(Ssl);
-    if Sock <> INVALID_SOCKET then
+    if Sock <> MTLS_INVALID_SOCK then
+{$IFDEF MSWINDOWS}
       closesocket(Sock);
+{$ELSE}
+      CloseSocket(Sock);
+{$ENDIF}
     if Ctx <> nil then
       OsslSslCtxFree(Ctx);
+{$IFDEF MSWINDOWS}
     if NeedWsaCleanup then
       WSACleanup;
+{$ENDIF}
   end;
 end;
 
 function SendMtlsRequest(const ServerHost: string; ServerPort: Word; const Path, Method, PfxPath, Password, PostData: string): TMtlsClientResult;
 begin
+{$IFDEF MSWINDOWS}
   Result := SendMtlsRequest(ServerHost, ServerPort, Path, Method, PfxPath, Password, PostData, GetConfiguredTlsProvider(tpSchannel));
+{$ELSE}
+  Result := SendMtlsRequestWithOpenSSL(ServerHost, ServerPort, Path, Method, PfxPath, Password, PostData);
+{$ENDIF}
 end;
 
 function SendMtlsRequest(const ServerHost: string; ServerPort: Word; const Path, Method, PfxPath, Password, PostData: string; ATlsProvider: TTlsProvider): TMtlsClientResult;
+{$IFDEF MSWINDOWS}
 var
   Client: TNetHTTPClient;
   Handler: TMtlsHandler;
@@ -584,7 +692,7 @@ begin
     Client.OnValidateServerCertificate := Handler.HandleValidateServerCertificate;
     Client.OnNeedClientCertificate := Handler.HandleNeedClientCertificate;
     try
-      if SameText(Method, 'POST') then
+      if GSameTextASCII(Method, 'POST') then
       begin
         BodyStream := TStringStream.Create(PostData, TEncoding.UTF8);
         try
@@ -608,5 +716,10 @@ begin
     Handler.Free;
   end;
 end;
+{$ELSE}
+begin
+  Result := SendMtlsRequestWithOpenSSL(ServerHost, ServerPort, Path, Method, PfxPath, Password, PostData);
+end;
+{$ENDIF}
 
 end.

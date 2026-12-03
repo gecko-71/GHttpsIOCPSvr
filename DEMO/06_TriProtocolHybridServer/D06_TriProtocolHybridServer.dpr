@@ -24,23 +24,48 @@ program D06_TriProtocolHybridServer;
   SOFTWARE.
 }
 
-{$APPTYPE CONSOLE}
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
 
-{$R *.res}
+{$IFDEF MSWINDOWS}
+{$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$IFNDEF FPC}
+  {$R *.res}
+{$ENDIF}
 
 uses
+  {$IFDEF FPC}
+  {$IFNDEF FPC_HEAPTRC}
+    cmem,
+  {$ENDIF}
+    cthreads,
+    cwstring,
+  {$ENDIF}
   {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
   FASTMM5,
   {$IFEND}
   GLogger,
+  {$IFDEF FPC}
+  SysUtils,
+  Classes,
+  StrUtils,
+  Math,
+  DateUtils,
+  {$ELSE}
   System.SysUtils,
   System.Classes,
   System.StrUtils,
-  System.IOUtils,
-  System.JSON,
   System.Math,
   System.DateUtils,
+  {$ENDIF}
+  System.IOUtils,
+  System.JSON,
+  {$IFDEF MSWINDOWS}
   Winapi.WinSock2,
+  {$ENDIF}
   GHttpsServerIOCP in '..\..\src\GHttpsServerIOCP.pas',
   GWebSocket in '..\..\src\GWebSocket.pas',
   GJWTManager in '..\..\src\GJWTManager.pas',
@@ -48,12 +73,15 @@ uses
   GRequestBody in '..\..\src\GRequestBody.pas',
   GResponse in '..\..\src\GResponse.pas',
   OverlappedExPool in '..\..\src\OverlappedExPool.pas',
-  WinApiAdditions in '..\..\src\WinApiAdditions.pas';
+  {$IFDEF MSWINDOWS}
+  WinApiAdditions in '..\..\src\WinApiAdditions.pas',
+  {$ENDIF}
+  GPlatformCompat in '..\..\src\GPlatformCompat.pas';
 
 var
   SERVER_HOST: string = '';
 const
-  SERVER_PORT = 8444;
+  SERVER_PORT = 18444;
   CertStoreName = 'GHttpsIOCPSvr';
 
 procedure ConfigureFastMM;
@@ -76,9 +104,9 @@ var
   ETagVal: string;
 begin
   Result := False;
-  if not FileExists(FilePath) then Exit;
+  if not GFileExists(FilePath) then Exit;
 
-  Ext := LowerCase(TPath.GetExtension(FilePath));
+  Ext := GLowerCaseASCII(GExtractFileExt(FilePath));
   if Ext = '.html' then
      ContentType := 'text/html; charset=utf-8'
   else if Ext = '.css' then
@@ -90,8 +118,8 @@ begin
   else
      ContentType := 'application/octet-stream';
 
-  FileBytes := TFile.ReadAllBytes(FilePath);
-  ETagVal := Format('"%d-%d"', [Length(FileBytes), DateTimeToUnix(TFile.GetLastWriteTime(FilePath))]);
+  FileBytes := GReadAllBytes(FilePath);
+  ETagVal := GFormat('"%d-%d"', [Length(FileBytes), DateTimeToUnix(GGetLastWriteTime(FilePath))]);
 
   if (ARequest.Headers.GetHeader('If-None-Match') = ETagVal) then
   begin
@@ -102,22 +130,25 @@ begin
 
   AResponse.SetStatus(200);
   AResponse.AddHeader('ETag', ETagVal);
-  AResponse.AddHeader('Alt-Svc', Format('h3=":%d"; ma=86400', [SERVER_PORT]));
+  AResponse.AddHeader('Alt-Svc', GFormat('h3=":%d"; ma=86400', [SERVER_PORT]));
   AResponse.AddBinaryContent(ContentType, FileBytes);
   Result := True;
 end;
 
+var
+  Server: TGHttpsServerIOCP;
+  StaticHandler: TEndpointEventProc;
 begin
   SERVER_HOST := GetPrimaryIPv4Address;
   ConfigureFastMM;
   try
-    GLog.InitDefault('.\Log\Logger.log', True, True, True, 50, False, 10);
+    GLog.InitDefault(GPathCombine(GExtractFilePath(GParamStr(0)), 'Log', 'D06_TriProtocolHybridServer.log'), True, True, True, 50, False, 10);
 
     Logger.Info('=====================================================');
     Logger.Info('  DEMO 06: Tri-Protocol Hybrid Server (H1 + H3 + WS)');
     Logger.Info('=====================================================');
 
-    var Server := TGHttpsServerIOCP.Create(SERVER_PORT, SERVER_HOST, CertStoreName, 'Abcd1234Efgh5678Ijkl9012Mnop3456Qrst7890Uvwx1234Yz!', 2000, 1000000);
+    Server := TGHttpsServerIOCP.Create(SERVER_PORT, SERVER_HOST, CertStoreName, 'Abcd1234Efgh5678Ijkl9012Mnop3456Qrst7890Uvwx1234Yz!', 2000, 1000000);
     try
       Server.SetSSLShutdownOptions(True, 200);
       Server.EnableHttp3 := True;
@@ -137,11 +168,11 @@ begin
           try
             JSONResp.AddPair('server', 'GHttpsIOCPSvr-TriProtocolHybridDemo');
             JSONResp.AddPair('protocols_active', 'HTTP/1.1 + HTTP/3 QUIC + WebSocket');
-            JSONResp.AddPair('alt_svc', Format('h3=":%d"; ma=86400', [SERVER_PORT]));
+            JSONResp.AddPair('alt_svc', GFormat('h3=":%d"; ma=86400', [SERVER_PORT]));
             JSONResp.AddPair('remote_ip', string(inet_ntoa(ARequest.RemoteAddr.sin_addr)));
 
             AResponse.SetStatus(200);
-            AResponse.AddHeader('Alt-Svc', Format('h3=":%d"; ma=86400', [SERVER_PORT]));
+            AResponse.AddHeader('Alt-Svc', GFormat('h3=":%d"; ma=86400', [SERVER_PORT]));
             AResponse.AddJSONContent(JSONResp.ToJSON);
           finally
             JSONResp.Free;
@@ -184,32 +215,34 @@ begin
           end;
         end);
 
-      Server.RegisterEndpointProc('/', hmGET,
+      StaticHandler :=
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
           WebRootDir, RequestedPath, FullPath: string;
         begin
-          WebRootDir := TPath.Combine(ExtractFilePath(ParamStr(0)), 'www');
+          WebRootDir := GPathCombine(GExtractFilePath(GParamStr(0)), 'www');
           RequestedPath := ARequest.RequestInfo.Path;
           if (RequestedPath = '/') or (RequestedPath = '') then
             RequestedPath := '/index.html';
 
-          FullPath := TPath.Combine(WebRootDir, StringReplace(RequestedPath.TrimLeft(['/', '\']), '/', '\', [rfReplaceAll]));
+          FullPath := GPathCombine(WebRootDir, StringReplace(RequestedPath.TrimLeft(['/', '\']), '/', '\', [rfReplaceAll]));
           if TryServeStaticFile(FullPath, ARequest, AResponse) then
              Exit;
 
-          FullPath := TPath.Combine(WebRootDir, 'index.html');
+          FullPath := GPathCombine(WebRootDir, 'index.html');
           if not TryServeStaticFile(FullPath, ARequest, AResponse) then
           begin
             AResponse.SetNotFound('404 Not Found - DEMO 11 Tri-Protocol Hybrid Server');
           end;
-        end);
+        end;
+      Server.RegisterEndpointProc('/', hmGET, StaticHandler);
+      Server.RegisterEndpointProc('/*', hmGET, StaticHandler);
 
       if Server.Start then
       begin
         Writeln;
         Writeln;
-        Logger.Info(Format('SERVER STARTED: https://%s:%d/ (Host: %s, Port: %d)', [SERVER_HOST, SERVER_PORT, SERVER_HOST, SERVER_PORT]));
+        Logger.Info(GFormat('SERVER STARTED: https://%s:%d/ (Host: %s, Port: %d)', [SERVER_HOST, SERVER_PORT, SERVER_HOST, SERVER_PORT]));
         Logger.Info('Press [ENTER] to stop the server...');
         Readln;
         Server.Stop;
@@ -217,9 +250,9 @@ begin
       else
       begin
         Writeln;
-        Writeln(Format('CRITICAL ERROR: Failed to start server on https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
+        Writeln(GFormat('CRITICAL ERROR: Failed to start server on https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
         Writeln;
-        Logger.Error(Format('Failed to start HTTPS IOCP server on host %s port %d.', [SERVER_HOST, SERVER_PORT]));
+        Logger.Error(GFormat('Failed to start HTTPS IOCP server on host %s port %d.', [SERVER_HOST, SERVER_PORT]));
       end;
     finally
       Server.Free;
@@ -229,7 +262,7 @@ begin
   except
     on E: Exception do
     begin
-      Logger.Error('Critical server error: ' + E.ClassName + ': ' + E.Message);
+      Logger.Error('Critical server error: ' + string(E.ClassName) + ': ' + string(E.Message));
     end;
   end;
 end.

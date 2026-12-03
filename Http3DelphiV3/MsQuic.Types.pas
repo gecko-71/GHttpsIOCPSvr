@@ -24,16 +24,29 @@
 
 unit MsQuic.Types;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 {$ALIGN 8}
 {$MINENUMSIZE 4}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows, Winapi.Winsock2;
+{$ELSE}
+  GPlatformCompat;
+
+const
+  AF_UNSPEC = 0;
+  AF_INET = 2;
+  AF_INET6 = 10;
+  INADDR_NONE = $FFFFFFFF;
+
+type
+  u_short = Word;
+  u_long = Cardinal;
+  TSockAddrIn = TGSockAddrIn;
+{$ENDIF}
 
 const
   QUIC_API_VERSION_2 = 2;

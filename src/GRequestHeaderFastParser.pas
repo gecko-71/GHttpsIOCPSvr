@@ -23,10 +23,16 @@
 }
 unit GRequestHeaderFastParser;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF FPC}
+  SysUtils;
+{$ELSE}
   System.SysUtils;
+{$ENDIF}
 
 function MatchKnownHeaderSlice(const S: string; StartIdx, NameLen: Integer; out CanonicalName: string): Boolean;
 procedure AsciiBytesToStr(P: PByte; Len: Integer; out S: string);

@@ -24,14 +24,25 @@
 
 unit GResponse;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
   GLogger,
+{$IFDEF FPC}
+  SysUtils, Classes, System.Threading, SyncObjs,
+  Generics.Collections, Math, System.IOUtils, DateUtils,
+  StrUtils, GCompat.ZLib,
+{$ELSE}
   System.SysUtils, System.Classes, System.Threading, System.SyncObjs,
   System.Generics.Collections, System.Math, System.IOUtils, System.DateUtils,
   System.StrUtils, System.ZLib,
-  Winapi.Windows, Winapi.WinSock2;
+{$ENDIF}
+{$IFDEF MSWINDOWS}
+  Winapi.Windows, Winapi.WinSock2,
+{$ENDIF}
+  GPlatformCompat;
 
 type
   THttpStatus = (
@@ -139,7 +150,7 @@ type
   TResponse = class
   private
     FResponseTempDir: string;
-    FSocket: TSocket;
+    FSocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF};
     FStatus: THttpStatus;
     FHeaders: TStringList;
     FContentType: string;
@@ -185,7 +196,7 @@ type
     function HasHeader(const Name: string): Boolean;
     function GetNewTempFilePath(const Extension: string): string;
   public
-    constructor Create(ASocket: TSocket);
+    constructor Create(ASocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF});
     destructor Destroy; override;
     procedure RemoveHeader(const Name: string);
     procedure SetOrUpdateHeader(const Name, Value: string);
@@ -237,12 +248,12 @@ type
     function CanCompressBody: Boolean;
     procedure SetAltSvcLine(const ALine: string); inline;
     function Compress(const AEncoding: string = 'gzip'): Boolean;
-    procedure Reset(ASocket: TSocket);
+    procedure Reset(ASocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF});
     function ApplyContentEncoding(const AAcceptEncoding: string): Boolean;
     procedure AddRawBytesContent(const ContentType: string; DataPtr: PByte; DataLen: Integer);
     property Headers: TStringList read FHeaders;
     property ContentType: string read FContentType;
-    property Socket: TSocket read FSocket;
+    property Socket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF} read FSocket;
     property BytesSent: Integer read FBytesSent;
     property Status: THttpStatus read FStatus;
     property MaxMemorySize: Int64 read FMaxMemorySize write FMaxMemorySize;
@@ -272,7 +283,11 @@ var
   I: Integer;
   Len: Integer;
 begin
+{$IFDEF FPC}
+  GCachedDateStr := string(FormatDateTime('ddd, dd mmm yyyy hh:nn:ss" GMT"', Now, TFormatSettings.Invariant));
+{$ELSE}
   GCachedDateStr := FormatDateTime('ddd, dd mmm yyyy hh:nn:ss" GMT"', Now, TFormatSettings.Invariant);
+{$ENDIF}
   Len := Length(GCachedDateStr);
   if Len > SizeOf(GCachedDateRaw) then
     Len := SizeOf(GCachedDateRaw);
@@ -286,12 +301,12 @@ function GetCachedHttpDate: string;
 var
   NowTick: UInt64;
 begin
-  NowTick := GetTickCount64;
+  NowTick := GGetTickCount64;
   if (GCachedDateTick <> 0) and (NowTick - GCachedDateTick < 1000) then
     Exit(GCachedDateStr);
   TMonitor.Enter(GDateCacheLock);
   try
-    NowTick := GetTickCount64;
+    NowTick := GGetTickCount64;
     if (GCachedDateTick = 0) or (NowTick - GCachedDateTick >= 1000) then
       UpdateCachedHttpDateLocked(NowTick);
     Result := GCachedDateStr;
@@ -305,7 +320,7 @@ var
   NowTick: UInt64;
   Len: Integer;
 begin
-  NowTick := GetTickCount64;
+  NowTick := GGetTickCount64;
   Len := GCachedDateRawLen;
   if (GCachedDateTick <> 0) and (Len > 0) and (NowTick - GCachedDateTick < 1000) then
   begin
@@ -315,7 +330,7 @@ begin
   end;
   TMonitor.Enter(GDateCacheLock);
   try
-    NowTick := GetTickCount64;
+    NowTick := GGetTickCount64;
     if (GCachedDateTick = 0) or (GCachedDateRawLen = 0) or (NowTick - GCachedDateTick >= 1000) then
       UpdateCachedHttpDateLocked(NowTick);
     Len := GCachedDateRawLen;
@@ -450,7 +465,7 @@ begin
   end;
 end;
 
-constructor TResponse.Create(ASocket: TSocket);
+constructor TResponse.Create(ASocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF});
 begin
   inherited Create;
   try
@@ -515,7 +530,7 @@ begin
   end;
 end;
 
-procedure TResponse.Reset(ASocket: TSocket);
+procedure TResponse.Reset(ASocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF});
 begin
   if FUseSourceFile or Assigned(FSourceFileStream) then
     CleanupSourceFile;
@@ -968,12 +983,14 @@ begin
 end;
 
 procedure TResponse.AddBinaryContent(const ContentType: string; const Content: TBytes);
+var
+  storMod: string;
 begin
   try
     FContentType := ContentType;
     WriteToStorage(Content);
     FinalizeContent;
-    var storMod := '';
+    storMod := '';
     if FStorageMode = csmMemory then
        storMod := 'Memory'
     else
@@ -1354,6 +1371,7 @@ end;
 procedure TResponse.FinishInMemoryFile;
 var
   ContentBytes: TBytes;
+  stomod: string;
 begin
   try
     if not Assigned(FCurrentInMemoryFile) then
@@ -1364,8 +1382,11 @@ begin
     WriteToStorage(ContentBytes);
     FinalizeContent;
     FCurrentInMemoryFile := nil;
-    var stomod := '';
-    if FStorageMode = csmMemory then stomod := 'Memory' else stomod := 'File';
+    stomod := '';
+    if FStorageMode = csmMemory then
+      stomod := 'Memory'
+    else
+      stomod := 'File';
   except
     on E: Exception do
     begin
@@ -1492,6 +1513,7 @@ var
   BoundaryBytes, HeaderBytes, EmptyLineBytes, FinalBoundaryBytes: TBytes;
   ContentTypeBytes: TBytes;
   HasContentType: Boolean;
+  stomod: string;
 begin
   try
     if FMultipartBuilt then
@@ -1539,7 +1561,7 @@ begin
     WriteToStorage(FinalContent);
     FinalizeContent;
     FMultipartBuilt := True;
-    var stomod := '';
+    stomod := '';
     if FStorageMode = csmMemory then
       stomod := 'Memory'
     else
@@ -1669,9 +1691,18 @@ begin
       try
         StatusText := GetStatusText(FStatus);
         HeaderBuilder.AppendFormat('HTTP/1.1 %d %s'#13#10, [Integer(FStatus), StatusText]);
+{$IFDEF MSWINDOWS}
         for I := 0 to FinalHeaders.Count - 1 do
           HeaderBuilder.AppendLine(FinalHeaders[I]);
         HeaderBuilder.AppendLine;
+{$ELSE}
+        for I := 0 to FinalHeaders.Count - 1 do
+        begin
+          HeaderBuilder.Append(FinalHeaders[I]);
+          HeaderBuilder.Append(#13#10);
+        end;
+        HeaderBuilder.Append(#13#10);
+{$ENDIF}
         FHeadersData := TEncoding.UTF8.GetBytes(HeaderBuilder.ToString);
         FHeadersDataLen := Length(FHeadersData);
         FHeadersBuilt := True;

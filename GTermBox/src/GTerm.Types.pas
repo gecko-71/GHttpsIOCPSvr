@@ -25,6 +25,10 @@ unit GTerm.Types;
 
 interface
 
+uses
+  Types,
+  SysUtils;
+
 type
   TSandboxMode = (smInvalid, smNone, smStandard, smJobOnly);
 

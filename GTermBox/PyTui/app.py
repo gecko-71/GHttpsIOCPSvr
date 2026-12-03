@@ -1,7 +1,14 @@
 import os
 import sys
 import platform
-import msvcrt
+# Warunkowy import msvcrt dla Windows oraz termios/tty/select dla Linuksa
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
+    import termios
+    import tty
+    import select
 
 if hasattr(sys.stdout, 'reconfigure'):
     try:
@@ -38,23 +45,50 @@ def clear_screen():
     sys.stdout.flush()
 
 def read_key():
-    ch = msvcrt.getwch()
-    if ch in ('\x00', '\xe0'):
-        ext = msvcrt.getwch()
-        if ext == 'H':
-            return 'UP'
-        elif ext == 'P':
-            return 'DOWN'
-        elif ext == 'K':
-            return 'LEFT'
-        elif ext == 'M':
-            return 'RIGHT'
-        return ext
-    elif ch == '\r':
-        return 'ENTER'
-    elif ch == '\x1b':
-        return 'ESC'
-    return ch
+    # Odczyt pojedynczego klawisza na Windows przez msvcrt
+    if msvcrt is not None:
+        ch = msvcrt.getwch()
+        if ch in ('\x00', '\xe0'):
+            ext = msvcrt.getwch()
+            if ext == 'H':
+                return 'UP'
+            elif ext == 'P':
+                return 'DOWN'
+            elif ext == 'K':
+                return 'LEFT'
+            elif ext == 'M':
+                return 'RIGHT'
+            return ext
+        elif ch == '\r':
+            return 'ENTER'
+        elif ch == '\x1b':
+            return 'ESC'
+        return ch
+
+    # Odczyt pojedynczego klawisza na Linuksie w trybie raw terminala POSIX
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        ch = sys.stdin.read(1)
+        if ch == '\x1b':
+            if select.select([sys.stdin], [], [], 0.05)[0]:
+                seq = sys.stdin.read(2)
+                if seq == '[A':
+                    return 'UP'
+                elif seq == '[B':
+                    return 'DOWN'
+                elif seq == '[C':
+                    return 'RIGHT'
+                elif seq == '[D':
+                    return 'LEFT'
+                return seq
+            return 'ESC'
+        elif ch in ('\r', '\n'):
+            return 'ENTER'
+        return ch
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
 
 def draw_header():
     w = 78

@@ -24,10 +24,16 @@
 
 unit LsQpack.Errors;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   System.SysUtils;
+{$ELSE}
+  SysUtils;
+{$ENDIF}
 
 type
 
@@ -43,7 +49,7 @@ implementation
 
 constructor EQpackError.CreateCode(const Msg: string; ACode: Integer);
 begin
-  inherited Create(Msg + ' (Code: ' + IntToStr(ACode) + ')');
+  inherited Create({$IFDEF FPC}AnsiString(UTF8Encode(Msg + ' (Code: ' + string(IntToStr(ACode)) + ')')){$ELSE}Msg + ' (Code: ' + IntToStr(ACode) + ')'{$ENDIF});
   Code := ACode;
 end;
 

@@ -23,14 +23,24 @@
 }
 unit GRequestInfo;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF FPC}
+  SysUtils,
+  Classes,
+  StrUtils,
+  System.NetEncoding,
+  Generics.Collections,
+{$ELSE}
   System.SysUtils,
   System.Classes,
   System.StrUtils,
   System.NetEncoding,
   System.Generics.Collections,
+{$ENDIF}
   GLogger,
   GRequestBody,
   GRequestTypes,
@@ -151,7 +161,7 @@ end;
 procedure THttpRequestInfo.ClearValidationErrors;
 begin
   if (FUriValidationErrors <> nil) and (FUriValidationErrors.Count > 0) then
-    ClearValidationErrors;
+    FUriValidationErrors.Clear;
 end;
 
 function THttpRequestInfo.HasValidationErrors: Boolean;

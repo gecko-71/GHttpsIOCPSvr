@@ -24,14 +24,16 @@
 
 unit MsQuic.Configuration;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   MsQuic.Types, MsQuic.ApiTable, MsQuic.Errors, MsQuic.Registration, System.SysUtils;
+{$ELSE}
+  MsQuic.Types, MsQuic.ApiTable, MsQuic.Errors, MsQuic.Registration, SysUtils;
+{$ENDIF}
 
 type
   TMsQuicConfiguration = class
@@ -64,7 +66,7 @@ begin
   if (FApi = nil) or (ARegistration = nil) then
     raise EMsQuicError.Create('Invalid MsQuic API table or Registration', $C000000D);
 
-  if AlpnProtocol = '' then
+  if AlpnProtocol = AnsiString('') then
     raise EMsQuicError.Create('ALPN protocol must be specified', $C000000D);
 
   FAlpnStorage := AlpnProtocol;

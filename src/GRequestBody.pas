@@ -24,12 +24,25 @@
 
 unit GRequestBody;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
-  GLogger, System.SysUtils, System.Classes, System.Generics.Collections,
+  GLogger,
+{$IFDEF FPC}
+  SysUtils, Classes, Generics.Collections,
+  StrUtils, Character, Math,
+  System.NetEncoding, System.IOUtils, DateUtils,
+{$ELSE}
+  System.SysUtils, System.Classes, System.Generics.Collections,
   System.StrUtils, System.Character, System.Math,
-  System.NetEncoding, System.IOUtils, System.DateUtils, Winapi.Windows;
+  System.NetEncoding, System.IOUtils, System.DateUtils,
+{$ENDIF}
+{$IFDEF MSWINDOWS}
+  Winapi.Windows,
+{$ENDIF}
+  GPlatformCompat;
 
 type
   TProgressEvent = procedure(Sender: TObject; BytesReceived, TotalBytes: Int64; const PartName: string) of object;
@@ -405,10 +418,17 @@ function GetTempDir: string;
 var
   ExeDir, TempPath: string;
 begin
+{$IFDEF FPC}
+  ExeDir := ExcludeTrailingPathDelimiter(GExtractFilePath(GParamStr(0)));
+  TempPath := GPathCombine(ExeDir, 'temp');
+  if not GDirectoryExists(TempPath) then
+    GForceDirectories(TempPath);
+{$ELSE}
   ExeDir := TPath.GetDirectoryName(GetModuleName(HInstance));
   TempPath := TPath.Combine(ExeDir, 'temp');
   if not TDirectory.Exists(TempPath) then
-     TDirectory.CreateDirectory(TempPath);
+    TDirectory.CreateDirectory(TempPath);
+{$ENDIF}
   Result := TempPath;
 end;
 
@@ -416,10 +436,17 @@ function GetUploadTmpDir: string;
 var
   ExeDir, UploadPath: string;
 begin
+{$IFDEF FPC}
+  ExeDir := ExcludeTrailingPathDelimiter(GExtractFilePath(GParamStr(0)));
+  UploadPath := GPathCombine(ExeDir, 'UPLOAD_TMP');
+  if not GDirectoryExists(UploadPath) then
+    GForceDirectories(UploadPath);
+{$ELSE}
   ExeDir := TPath.GetDirectoryName(GetModuleName(HInstance));
   UploadPath := TPath.Combine(ExeDir, 'UPLOAD_TMP');
   if not TDirectory.Exists(UploadPath) then
-     TDirectory.CreateDirectory(UploadPath);
+    TDirectory.CreateDirectory(UploadPath);
+{$ENDIF}
   Result := UploadPath;
 end;
 
@@ -522,7 +549,11 @@ begin
         if (SearchRec.Attr and faDirectory) = 0 then
           Inc(Result);
       until FindNext(SearchRec) <> 0;
+{$IFDEF FPC}
+      SysUtils.FindClose(SearchRec);
+{$ELSE}
       System.SysUtils.FindClose(SearchRec);
+{$ENDIF}
     end;
   except
     Result := 0;
@@ -845,6 +876,7 @@ end;
 function TTextBodyPart.ReadContentFromDiskFixed: TBytes;
 var
   FileSize: Int64;
+  CurrentPos: Int64;
 begin
   SetLength(Result, 0);
   if FTempFilePath = '' then
@@ -857,7 +889,7 @@ begin
   try
     if Assigned(FTempFileStream) then
     begin
-      var CurrentPos := FTempFileStream.Position;
+      CurrentPos := FTempFileStream.Position;
       try
         FTempFileStream.Position := 0;
         FileSize := FTempFileStream.Size;
@@ -887,6 +919,7 @@ end;
 function TTextBodyPart.GetAsStringFixed: string;
 var
   FileContent: TBytes;
+  i: Integer;
 begin
   Result := '';
   try
@@ -905,7 +938,7 @@ begin
               Result := TEncoding.UTF8.GetString(FileContent);
             except
               Logger.Warn('UTF-8 failed, using ANSI fallback');
-              Result := TEncoding.ANSI.GetString(FileContent);
+              Result := {$IFDEF LINUX}GBytesLatin1ToString(FileContent){$ELSE}TEncoding.ANSI.GetString(FileContent){$ENDIF};
             end;
           end;
         end;
@@ -925,14 +958,14 @@ begin
             try
               Result := TEncoding.UTF8.GetString(FileContent);
             except
-              Result := TEncoding.ANSI.GetString(FileContent);
+              Result := {$IFDEF LINUX}GBytesLatin1ToString(FileContent){$ELSE}TEncoding.ANSI.GetString(FileContent){$ENDIF};
             end;
           end;
         end;
       end
       else if FContent.Count > 0 then
       begin
-        for var i := 0 to FContent.Count - 1 do
+        for i := 0 to FContent.Count - 1 do
           Result := Result + FContent[i];
       end;
     end;
@@ -943,7 +976,7 @@ begin
       if FContent.Count > 0 then
       begin
         try
-          for var i := 0 to FContent.Count - 1 do
+          for i := 0 to FContent.Count - 1 do
             Result := Result + FContent[i];
         except
           Result := '';
@@ -956,6 +989,8 @@ end;
 function TTextBodyPart.ReadContentFromDisk: string;
 var
   FileContent: TBytes;
+  CurrentPos: Int64;
+  i: Integer;
 begin
   Result := '';
   if FUseDiskStorage and (FTempFilePath <> '') then
@@ -963,7 +998,7 @@ begin
     try
       if Assigned(FTempFileStream) then
       begin
-        var CurrentPos := FTempFileStream.Position;
+        CurrentPos := FTempFileStream.Position;
         try
           FTempFileStream.Position := 0;
           SetLength(FileContent, FTempFileStream.Size);
@@ -989,7 +1024,7 @@ begin
         if FContent.Count > 0 then
         begin
           Result := '';
-          for var i := 0 to FContent.Count - 1 do
+          for i := 0 to FContent.Count - 1 do
             Result := Result + FContent[i];
         end;
       end;
@@ -1000,7 +1035,7 @@ begin
     if FContent.Count > 0 then
     begin
       Result := '';
-      for var i := 0 to FContent.Count - 1 do
+      for i := 0 to FContent.Count - 1 do
         Result := Result + FContent[i];
     end;
   end;
@@ -1028,11 +1063,11 @@ begin
     else if CharsetStr = 'utf-16be' then
             Result := TEncoding.BigEndianUnicode
     else if CharsetStr = 'iso-8859-1' then
-            Result := TEncoding.ANSI
+            Result := {$IFDEF LINUX}GLatin1Encoding{$ELSE}TEncoding.ANSI{$ENDIF}
     else if CharsetStr = 'latin1' then
-            Result := TEncoding.ANSI
+            Result := {$IFDEF LINUX}GLatin1Encoding{$ELSE}TEncoding.ANSI{$ENDIF}
     else if CharsetStr = 'windows-1252' then
-            Result := TEncoding.ANSI;
+            Result := {$IFDEF LINUX}GLatin1Encoding{$ELSE}TEncoding.ANSI{$ENDIF};
   end;
 end;
 
@@ -1060,7 +1095,7 @@ begin
     begin
       try
         if TFile.Exists(FTempFilePath) then
-          Result := TFile.GetSize(FTempFilePath)
+          Result := {$IFDEF FPC}GGetFileSize(FTempFilePath){$ELSE}TFile.GetSize(FTempFilePath){$ENDIF}
         else
           Result := FCurrentLength;
       except
@@ -1138,7 +1173,11 @@ begin
     begin
       try
         FTempFileStream.WriteBuffer(DataBytes[0], Size);
+{$IFDEF MSWINDOWS}
         FlushFileBuffers(FTempFileStream.Handle);
+{$ELSE}
+        GFlushFileHandle(FTempFileStream.Handle);
+{$ENDIF}
       except
         on E: Exception do
         begin
@@ -1589,7 +1628,7 @@ begin
     begin
       try
         if TFile.Exists(FTempFilePath) then
-          Result := TFile.GetSize(FTempFilePath)
+          Result := {$IFDEF FPC}GGetFileSize(FTempFilePath){$ELSE}TFile.GetSize(FTempFilePath){$ENDIF}
         else
           Result := FStream.Size;
       except
@@ -1668,6 +1707,8 @@ begin
 end;
 
 function TBinaryBodyPart.GetAsBytesFixed: TBytes;
+var
+  CurrentPos: Int64;
 begin
   SetLength(Result, 0);
   try
@@ -1675,7 +1716,7 @@ begin
     begin
       if Assigned(FDiskFileStream) then
       begin
-        var CurrentPos := FDiskFileStream.Position;
+        CurrentPos := FDiskFileStream.Position;
         try
           FDiskFileStream.Position := 0;
           SetLength(Result, FDiskFileStream.Size);
@@ -1714,6 +1755,8 @@ end;
 function TBinaryBodyPart.AppendData(const Data: array of Byte; Size: Integer): Boolean;
 var
   NewSize: Int64;
+  DataCopy: TBytes;
+  EmptyData: TBytes;
 begin
   Result := False;
   try
@@ -1735,7 +1778,11 @@ begin
         begin
           try
             FDiskFileStream.WriteBuffer(Data[0], Size);
+{$IFDEF MSWINDOWS}
             FlushFileBuffers(FDiskFileStream.Handle);
+{$ELSE}
+            GFlushFileHandle(FDiskFileStream.Handle);
+{$ENDIF}
           except
             on E: Exception do
             begin
@@ -1761,7 +1808,6 @@ begin
       begin
         if Assigned(FStreamCallback) then
         begin
-          var DataCopy: TBytes;
           SetLength(DataCopy, Size);
           Move(Data[0], DataCopy[0], Size);
           FStreamCallback(DataCopy, False);
@@ -1779,7 +1825,6 @@ begin
       FParseState := bpsComplete;
       if (FStreamingMode = smCallback) and Assigned(FStreamCallback) then
       begin
-        var EmptyData: TBytes;
         SetLength(EmptyData, 0);
         FStreamCallback(EmptyData, True);
       end;
@@ -2046,6 +2091,10 @@ var
   BoundaryPos, HeadersEndPos, PartDataLen: Integer;
   IsFinalBoundary: Boolean;
   PartData: TBytes;
+  HeaderData: TBytes;
+  TailSize, DataLen, BytesToProcess: Integer;
+  RemainingBytes: Int64;
+  Ptr: Pointer;
 begin
   if FParseState in [bpsComplete, bpsError] then Exit;
 
@@ -2089,7 +2138,6 @@ begin
       end;
       bpsParsingHeaders:
       begin
-        var HeaderData: TBytes;
         HeadersEndPos := -1;
         if Length(BufferBytes) - BufferPos >= 4 then
         begin
@@ -2151,9 +2199,9 @@ begin
         end
         else
         begin
-          var TailSize := Length(FBoundaryBytes) + 6;
-          var DataLen := Length(BufferBytes) - BufferPos;
-          var BytesToProcess := Max(0, DataLen - TailSize);
+          TailSize := Length(FBoundaryBytes) + 6;
+          DataLen := Length(BufferBytes) - BufferPos;
+          BytesToProcess := Max(0, DataLen - TailSize);
           if BytesToProcess > 0 then
           begin
             PartData := Copy(BufferBytes, BufferPos, BytesToProcess);
@@ -2171,11 +2219,11 @@ begin
   end;
   if BufferPos > 0 then
   begin
-    var RemainingBytes := FBuffer.Size - BufferPos;
+    RemainingBytes := FBuffer.Size - BufferPos;
     if RemainingBytes > 0 then
     begin
        FBuffer.Position := BufferPos;
-       var Ptr := FBuffer.Memory;
+       Ptr := FBuffer.Memory;
        Move(Pointer(IntPtr(Ptr) + BufferPos)^, Ptr^, RemainingBytes);
        FBuffer.Size := RemainingBytes;
     end
@@ -2395,6 +2443,7 @@ end;
 function TMultipartBodyPart.CreatePartFromHeaders: TBodyPart;
 var
   ContentType, Disposition: string;
+  I: Integer;
 begin
   try
     ContentType := FHeaderBuffer.Values['content-type'];
@@ -2404,7 +2453,7 @@ begin
     else
        Result := TTextBodyPart.Create('', FMaxSize, FDiskFileManager, FUseDiskStorage);
     Result.ContentType := ContentType;
-    for var I := 0 to FHeaderBuffer.Count - 1 do
+    for I := 0 to FHeaderBuffer.Count - 1 do
        Result.AddHeader(FHeaderBuffer.Names[I], FHeaderBuffer.ValueFromIndex[I]);
   except
     on E: Exception do
@@ -2813,6 +2862,11 @@ var
   LineEndPos: Integer;
   P: PByte;
   EndPtr: PByte;
+  SearchPtr: PByte;
+  LineLen: Int64;
+  BytesAvailable: Int64;
+  BytesToRead: Integer;
+  RemainingBytes: Int64;
 begin
   Result := False;
   if FHasError then
@@ -2854,7 +2908,7 @@ begin
       case FChunkState of
         0:
         begin
-          var SearchPtr := P;
+          SearchPtr := P;
           LineEndPos := -1;
           while SearchPtr < (EndPtr - 1) do
           begin
@@ -2867,7 +2921,7 @@ begin
           end;
           if LineEndPos > -1 then
           begin
-            var LineLen := LineEndPos - FBuffer.Position;
+            LineLen := LineEndPos - FBuffer.Position;
             if LineLen > 1024 then
             begin
               SetError('Chunk size line exceeds maximum allowed length');
@@ -2898,8 +2952,8 @@ begin
         end;
         1:
         begin
-          var BytesAvailable := EndPtr - P;
-          var BytesToRead := Min(FCurrentChunkSize - FCurrentChunkReceived, BytesAvailable);
+          BytesAvailable := EndPtr - P;
+          BytesToRead := Min(FCurrentChunkSize - FCurrentChunkReceived, BytesAvailable);
           if BytesToRead > 0 then
           begin
             if (FMaxBodySize > 0) and (FCurrentSize + BytesToRead > FMaxBodySize) then
@@ -2981,7 +3035,7 @@ begin
         end;
       end;
     end;
-    var RemainingBytes := FBuffer.Size - FBuffer.Position;
+    RemainingBytes := FBuffer.Size - FBuffer.Position;
     if RemainingBytes > 0 then
     begin
       SetLength(DataToProcess, RemainingBytes);
@@ -3040,6 +3094,7 @@ var
   ChunkHeader: string;
   DataToProcess: TBytes;
   ResultSize: Integer;
+  BytesToRead: Integer;
 begin
   SetLength(Result, 0);
   ResultSize := 0;
@@ -3085,7 +3140,7 @@ begin
       end;
       1:
       begin
-        var BytesToRead := Min(FCurrentChunkSize - FCurrentChunkReceived,
+        BytesToRead := Min(FCurrentChunkSize - FCurrentChunkReceived,
                               Length(DataToProcess) - I);
         if BytesToRead > 0 then
         begin

@@ -1792,6 +1792,13 @@ class FileManagerPanel {
       this.upBtn.disabled = !isAdmin;
       this.upBtn.addEventListener('click', () => this.goUp());
       if (isAdmin) {
+        this.homeBtn = document.createElement('button');
+        this.homeBtn.className = 'files-btn';
+        this.homeBtn.title = 'Go to home sandbox directory';
+        this.homeBtn.textContent = '🏠 Home';
+        this.homeBtn.addEventListener('click', () => this.loadDirectory('', 'home'));
+        actions.appendChild(this.homeBtn);
+
         this.drivesBtn = document.createElement('button');
         this.drivesBtn.className = 'files-btn';
         this.drivesBtn.title = 'Browse all logical disk drives';
@@ -1817,6 +1824,10 @@ class FileManagerPanel {
       this.uploadBtn.title = 'Upload files into this directory';
       this.uploadBtn.textContent = '📤 Upload';
       this.uploadBtn.addEventListener('click', () => {
+        if (this.isDrivesRoot) {
+          showToast('Please select a drive or directory before uploading files', 'warning');
+          return;
+        }
         this.fileInput.value = '';
         this.fileInput.click();
       });
@@ -1877,8 +1888,10 @@ class FileManagerPanel {
         if (this.isDrivesRoot) return 'Drives:\\';
         if (this.currentFullPath) return this.currentFullPath;
       }
-      const prefix = (this.currentScope === 'server') ? 'server:\\' : 'home:\\';
-      return this.currentPath ? prefix + this.currentPath.replace(/\//g, '\\') : prefix;
+      const isWin = (this.currentFullPath && (this.currentFullPath.indexOf('\\') >= 0 || (this.currentFullPath.length >= 2 && this.currentFullPath[1] === ':')));
+      const sep = isWin ? '\\' : '/';
+      const prefix = (this.currentScope === 'server') ? ('server:' + sep) : ('home:' + sep);
+      return this.currentPath ? prefix + (isWin ? this.currentPath.replace(/\//g, '\\') : this.currentPath.replace(/\\/g, '/')) : prefix;
     }
 
     async loadDirectory(subPath = '', scope = null) {
@@ -1886,7 +1899,7 @@ class FileManagerPanel {
       if (scope !== null) {
         this.currentScope = scope;
       } else if (!this.currentScope) {
-        this.currentScope = isAdmin ? 'drives' : 'home';
+        this.currentScope = 'home';
       }
 
       const raw = (subPath || '').replace(/\\+/g, '/').replace(/^\/+|\/+$/g, '');
@@ -2011,7 +2024,10 @@ class FileManagerPanel {
               nextPath = item.name;
               this.loadDirectory(nextPath, 'server');
             } else if (isAdmin && this.currentFullPath) {
-              const base = this.currentFullPath.endsWith('\\') ? this.currentFullPath : this.currentFullPath + '\\';
+              const isWin = this.currentFullPath.indexOf('\\') >= 0 || (this.currentFullPath.length >= 2 && this.currentFullPath[1] === ':');
+              const sep = isWin ? '\\' : '/';
+              let base = this.currentFullPath;
+              if (!base.endsWith(sep)) base += sep;
               nextPath = base + item.name;
               this.loadDirectory(nextPath, 'server');
             } else {
@@ -2216,6 +2232,10 @@ class FileManagerPanel {
 
     async handleUploadFiles(files) {
       if (!files || files.length === 0) return;
+      if (this.isDrivesRoot) {
+        showToast('Please select a drive or directory before uploading files', 'warning');
+        return;
+      }
       const token = sessionStorage.getItem('gtermbox_token') || '';
       if (!token) {
         showToast('Please sign in to upload files to sandbox', 'error');
@@ -2935,7 +2955,7 @@ class TabManager {
 
         }
 
-        const resp = await fetch('/api/apps', { headers });
+        const resp = await fetch('/api/apps', { headers, cache: 'no-store' });
 
         if (resp.status === 401) {
 

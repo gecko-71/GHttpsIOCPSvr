@@ -23,14 +23,24 @@
 }
 unit GRequestUriValidator;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF FPC}
+  SysUtils,
+  Classes,
+  Math,
+  Character,
+  System.NetEncoding,
+{$ELSE}
   System.SysUtils,
   System.Classes,
   System.Math,
   System.Character,
   System.NetEncoding,
+{$ENDIF}
   GLogger,
   GRequestTypes,
   GRequestHeaderValidator;
@@ -268,29 +278,52 @@ var
   I: Integer;
   HexStr: string;
   ByteValue: Byte;
+  RawBytes: TBytes;
+  ByteLen: Integer;
+  Chunk: TBytes;
+  Ch: Char;
 begin
-  Result := '';
+  SetLength(RawBytes, Length(Input) * 4);
+  ByteLen := 0;
   I := 1;
   while I <= Length(Input) do
   begin
-    if (Input[I] = '%') and (I <= Length(Input) - 2) and IsValidPercentEncoded(Input, I) then
+    Ch := Input[I];
+    if (Ch = '%') and (I <= Length(Input) - 2) and IsValidPercentEncoded(Input, I) then
     begin
       HexStr := Copy(Input, I + 1, 2);
       try
-        ByteValue := StrToInt('$' + HexStr);
-        Result := Result + Chr(ByteValue);
+        ByteValue := Byte(StrToInt({$IFDEF FPC}AnsiString('$' + HexStr){$ELSE}'$' + HexStr{$ENDIF}));
+        RawBytes[ByteLen] := ByteValue;
+        Inc(ByteLen);
         Inc(I, 3);
       except
-        Result := Result + Input[I];
+        RawBytes[ByteLen] := Byte(Ord(Ch));
+        Inc(ByteLen);
         Inc(I);
       end;
     end
     else
     begin
-      Result := Result + Input[I];
+      if Ord(Ch) < 128 then
+      begin
+        RawBytes[ByteLen] := Byte(Ord(Ch));
+        Inc(ByteLen);
+      end
+      else
+      begin
+        Chunk := TEncoding.UTF8.GetBytes({$IFDEF FPC}UnicodeString(Ch){$ELSE}Ch{$ENDIF});
+        if Length(Chunk) > 0 then
+        begin
+          Move(Chunk[0], RawBytes[ByteLen], Length(Chunk));
+          Inc(ByteLen, Length(Chunk));
+        end;
+      end;
       Inc(I);
     end;
   end;
+  SetLength(RawBytes, ByteLen);
+  Result := {$IFDEF FPC}string(TEncoding.UTF8.GetString(RawBytes)){$ELSE}TEncoding.UTF8.GetString(RawBytes){$ENDIF};
 end;
 
 class function TUriValidator.ValidateURI(const URI: string; out ErrorMsg: string): Boolean;
@@ -389,7 +422,7 @@ begin
   except
     on E: Exception do
     begin
-      ErrorMsg := 'URI validation error: ' + E.Message;
+      ErrorMsg := 'URI validation error: ' + {$IFDEF FPC}string(E.Message){$ELSE}E.Message{$ENDIF};
       Result := False;
     end;
   end;
@@ -423,7 +456,7 @@ begin
   except
     on E: Exception do
     begin
-      ErrorMsg := 'Path validation error: ' + E.Message;
+      ErrorMsg := 'Path validation error: ' + {$IFDEF FPC}string(E.Message){$ELSE}E.Message{$ENDIF};
       Result := False;
     end;
   end;
@@ -441,7 +474,7 @@ begin
     if IsUnreserved(C) or IsReserved(C) or (C = '%') then
       Result := Result + C
     else
-      Result := Result + '%' + IntToHex(Ord(C), 2);
+      Result := Result + '%' + {$IFDEF FPC}string(IntToHex(Ord(C), 2)){$ELSE}IntToHex(Ord(C), 2){$ENDIF};
   end;
 end;
 
@@ -527,19 +560,29 @@ begin
     NormalizedSegments := TStringList.Create;
     try
       PathSegments.Delimiter := '/';
-      PathSegments.DelimitedText := Path;
+      PathSegments.DelimitedText := {$IFDEF FPC}AnsiString(UTF8Encode(Path)){$ELSE}Path{$ENDIF};
       for I := 0 to PathSegments.Count - 1 do
       begin
-        Segment := PathSegments[I];
+        Segment := {$IFDEF FPC}UTF8ToString(RawByteString(PathSegments[I])){$ELSE}PathSegments[I]{$ENDIF};
         if Segment = '..' then
         begin
           if (NormalizedSegments.Count > 0) and (NormalizedSegments.Count > NormalizedSegments.IndexOf('')) then
             NormalizedSegments.Delete(NormalizedSegments.Count - 1);
         end
         else if (Segment <> '.') then
-          NormalizedSegments.Add(Segment);
+          NormalizedSegments.Add({$IFDEF FPC}AnsiString(UTF8Encode(Segment)){$ELSE}Segment{$ENDIF});
       end;
+{$IFDEF FPC}
+      Path := '';
+      for I := 0 to NormalizedSegments.Count - 1 do
+      begin
+        if I > 0 then
+          Path := Path + '/';
+        Path := Path + UTF8ToString(RawByteString(NormalizedSegments[I]));
+      end;
+{$ELSE}
       Path := string.Join('/', NormalizedSegments.ToStringArray);
+{$ENDIF}
     finally
       PathSegments.Free;
       NormalizedSegments.Free;

@@ -24,11 +24,21 @@
 
 unit GWebSocket;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   System.SysUtils, System.Classes, System.Generics.Collections, System.SyncObjs,
   Winapi.Windows, Winapi.WinSock2, WinApiAdditions, OverlappedExPool;
+{$ELSE}
+  SysUtils, Classes, Generics.Collections, SyncObjs,
+  GPlatformCompat, WinApiAdditions, OverlappedExPool;
+
+type
+  TSocket = TGSocket;
+{$ENDIF}
 
 const
   MAX_WS_MESSAGE_SIZE = 10485760;
@@ -137,6 +147,18 @@ type
 
 implementation
 
+{$IFDEF LINUX}
+function GetTickCount64: UInt64; inline;
+begin
+  Result := GGetTickCount64;
+end;
+
+function InterlockedExchangePointer(var Target: Pointer; Value: Pointer): Pointer; inline;
+begin
+  Result := TInterlocked.Exchange(Target, Value);
+end;
+{$ENDIF}
+
 { TWebSocketFrame }
 
 class function TWebSocketFrame.Decode(const RawData: TBytes; var Offset: Integer; out Frame: TWebSocketFrame; var ErrorMsg: string): Boolean;
@@ -144,6 +166,8 @@ var
   LenByte: Byte;
   I: Integer;
   LocalOffset: Integer;
+  OpVal: Byte;
+  RemainingBytes: Int64;
 begin
   Result := False;
   ErrorMsg := '';
@@ -158,7 +182,7 @@ begin
     ErrorMsg := 'Non-zero RSV bits received without negotiated extension (RFC 6455 5.2)';
     Exit;
   end;
-  var OpVal: Byte := RawData[LocalOffset] and $0F;
+  OpVal := RawData[LocalOffset] and $0F;
   case OpVal of
     $0: Frame.Opcode := wsOpContinuation;
     $1: Frame.Opcode := wsOpText;
@@ -233,7 +257,7 @@ begin
     Exit;
   end;
 
-  var RemainingBytes: Int64 := Int64(Length(RawData)) - Int64(LocalOffset);
+  RemainingBytes := Int64(Length(RawData)) - Int64(LocalOffset);
   if (RemainingBytes < 0) or (UInt64(RemainingBytes) < Frame.PayloadLen) then
     Exit;
 
@@ -599,6 +623,11 @@ var
   Src32, Dst32: PCardinal;
   Src8, Dst8: PByte;
   MsgBytes: TBytes;
+  ClosePayloadLen: Integer;
+  StatusCode: Word;
+  IsValidCode: Boolean;
+  ReasonBytes: TBytes;
+  OldLen: Integer;
 begin
   CloseConnection := False;
   SetLength(FLastMessageOpcodes, 0);
@@ -770,7 +799,7 @@ begin
             end;
             wsOpClose:
             begin
-              var ClosePayloadLen := Length(Frame.Payload);
+              ClosePayloadLen := Length(Frame.Payload);
               if ClosePayloadLen = 1 then
               begin
                 QueueSendFrame(wsOpClose, TBytes.Create($03, $EA));
@@ -780,8 +809,8 @@ begin
               end
               else if ClosePayloadLen >= 2 then
               begin
-                var StatusCode: Word := (Word(Frame.Payload[0]) shl 8) or Word(Frame.Payload[1]);
-                var IsValidCode: Boolean := False;
+                StatusCode := (Word(Frame.Payload[0]) shl 8) or Word(Frame.Payload[1]);
+                IsValidCode := False;
                 if (StatusCode = 1000) or (StatusCode = 1001) or (StatusCode = 1002) or
                    (StatusCode = 1003) or (StatusCode = 1007) or (StatusCode = 1008) or
                    (StatusCode = 1009) or (StatusCode = 1010) or (StatusCode = 1011) or
@@ -798,7 +827,7 @@ begin
 
                 if ClosePayloadLen > 2 then
                 begin
-                  var ReasonBytes := Copy(Frame.Payload, 2, ClosePayloadLen - 2);
+                  ReasonBytes := Copy(Frame.Payload, 2, ClosePayloadLen - 2);
                   if not TWebSocketFrame.IsValidUTF8(ReasonBytes) then
                   begin
                     QueueSendFrame(wsOpClose, TBytes.Create($03, $EF));
@@ -879,7 +908,7 @@ begin
 
           if Length(Frame.Payload) > 0 then
           begin
-            var OldLen := Length(FFramePayloadBuffer);
+            OldLen := Length(FFramePayloadBuffer);
             SetLength(FFramePayloadBuffer, OldLen + Length(Frame.Payload));
             Move(Frame.Payload[0], FFramePayloadBuffer[OldLen], Length(Frame.Payload));
           end;
@@ -991,6 +1020,7 @@ begin
   end;
 end;
 
+{$IFDEF MSWINDOWS}
 function TWebSocketSession.TryFastSendText(const Text: string): Boolean;
 var
   WriteOv: POverlappedEx;
@@ -1234,6 +1264,25 @@ begin
   else
     Result := True;
 end;
+{$ELSE}
+function TWebSocketSession.TryFastSendText(const Text: string): Boolean;
+begin
+  Result := False;
+end;
+
+procedure TWebSocketSession.BeginFastBatch;
+begin
+end;
+
+procedure TWebSocketSession.EndFastBatch;
+begin
+end;
+
+function TWebSocketSession.TryFastSendRaw(Opcode: TWebSocketOpcode; PayloadPtr: PByte; PayloadLen: Integer): Boolean;
+begin
+  Result := False;
+end;
+{$ENDIF}
 
 procedure TWebSocketSession.SendRaw(Opcode: TWebSocketOpcode; PayloadPtr: PByte; PayloadLen: Integer);
 var

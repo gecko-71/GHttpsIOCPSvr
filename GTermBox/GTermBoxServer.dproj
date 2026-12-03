@@ -1,4 +1,4 @@
-<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <ProjectGuid>{F1E2D3C4-B5A6-47F8-9012-3456789ABCDE}</ProjectGuid>
         <ProjectVersion>20.3</ProjectVersion>
@@ -78,35 +78,23 @@
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
         <DCCReference Include="..\src\GLogger.pas"/>
+        <DCCReference Include="..\src\GOpenSslApi.pas"/>
+        <DCCReference Include="..\Http3DelphiV3\Quic.Server.pas"/>
         <DCCReference Include="src\GTerm.Types.pas"/>
         <DCCReference Include="src\GTerm.AppConfig.pas"/>
         <DCCReference Include="src\GTerm.UserConfig.pas"/>
         <DCCReference Include="src\GTerm.ConPty.Loader.pas"/>
         <DCCReference Include="src\GTerm.ConPty.pas"/>
         <DCCReference Include="src\GTerm.Session.pas"/>
-        <DCCReference Include="..\src\GHttpsServerIOCP.pas"/>
         <DCCReference Include="..\src\GHttpsServerTypes.pas"/>
-        <DCCReference Include="..\src\GSchannelTlsManager.pas"/>
-        <DCCReference Include="..\src\GIpSecurityAndCors.pas"/>
-        <DCCReference Include="..\src\GWebSocketBridge.pas"/>
-        <DCCReference Include="..\src\GHttp3WebTransportBridge.pas"/>
-        <DCCReference Include="..\src\GIocpWorkerEngine.pas"/>
-        <DCCReference Include="..\src\GOpenSslApi.pas"/>
-        <DCCReference Include="..\src\GOpenSslTlsEngine.pas"/>
+        <DCCReference Include="..\src\GHttpsServerIOCP.pas"/>
         <DCCReference Include="..\src\GJWTManager.pas"/>
         <DCCReference Include="..\src\GRequest.pas"/>
-        <DCCReference Include="..\src\GRequestTypes.pas"/>
-        <DCCReference Include="..\src\GRequestHeaderValidator.pas"/>
-        <DCCReference Include="..\src\GRequestUriValidator.pas"/>
-        <DCCReference Include="..\src\GRequestEncodingAndRecovery.pas"/>
-        <DCCReference Include="..\src\GRequestHeaders.pas"/>
-        <DCCReference Include="..\src\GRequestInfo.pas"/>
-        <DCCReference Include="..\src\GRequestHeaderFastParser.pas"/>
         <DCCReference Include="..\src\GRequestBody.pas"/>
         <DCCReference Include="..\src\GResponse.pas"/>
         <DCCReference Include="..\src\OverlappedExPool.pas"/>
         <DCCReference Include="..\src\WinApiAdditions.pas"/>
-        <DCCReference Include="..\Http3DelphiV3\Quic.Server.pas"/>
+        <DCCReference Include="..\src\GOpenSslTlsEngine.pas"/>
         <DCCReference Include="..\Http3DelphiV3\MsQuic.Types.pas"/>
         <DCCReference Include="..\Http3DelphiV3\WebTransport.Types.pas"/>
         <DCCReference Include="..\Http3DelphiV3\WebTransport.Session.pas"/>

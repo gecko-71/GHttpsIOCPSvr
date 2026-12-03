@@ -23,19 +23,32 @@
 }
 unit GHttpsServerTypes;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows,
   Winapi.WinSock2,
+{$ENDIF}
+{$IFDEF FPC}
+  SysUtils,
+{$ELSE}
   System.SysUtils,
+{$ENDIF}
+  GPlatformCompat,
   WinApiAdditions,
-  GRequest,
+  GRequest
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
+  ,
   Http3.Request,
   Http3.Response,
   WebTransport.Types,
   WebTransport.Session,
-  MsQuic.Types;
+  MsQuic.Types
+{$IFEND}
+  ;
 
 type
   TTlsProvider = WinApiAdditions.TTlsProvider;
@@ -59,6 +72,7 @@ type
   TAuthorizationType = (atNone, atJWTBearer);
   TmTLSMode = (mtlsDisabled, mtlsOptional, mtlsRequired);
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
   THttp3Request = TQuicHttp3Request;
   THttp3Response = TQuicHttp3Response;
 
@@ -92,6 +106,7 @@ type
     property OnSessionClosed: TWebTransportClosedProc read FOnSessionClosed;
     property IsEchoDefault: Boolean read FIsEchoDefault write FIsEchoDefault;
   end;
+{$IFEND}
 
   TIPClientInfo = class
   public
@@ -109,6 +124,7 @@ function GetPrimaryIPv4Address: string;
 implementation
 
 function GetPrimaryIPv4Address: string;
+{$IFDEF MSWINDOWS}
 var
   WSAData: TWSAData;
   NeedCleanup: Boolean;
@@ -162,6 +178,11 @@ begin
   if NeedCleanup then
     WSACleanup;
 end;
+{$ELSE}
+begin
+  Result := GGetPrimaryIPv4Address;
+end;
+{$ENDIF}
 
 function GetEndpointKey(const AMethod: THttpMethod; const APath: string): string;
 var
@@ -183,6 +204,7 @@ begin
   Result := MethodStr + ':' + APath;
 end;
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
 constructor TWebTransportRouteItem.Create(const APath: string;
   AOnSessionReady: TWebTransportSessionProc;
   AOnStreamData: TWebTransportStreamProc;
@@ -196,13 +218,14 @@ begin
   FOnDatagram := AOnDatagram;
   FOnSessionClosed := AOnSessionClosed;
 end;
+{$IFEND}
 
 constructor TIPClientInfo.Create;
 begin
   inherited Create;
   ActiveConnections := 0;
   RequestCount := 0;
-  WindowStartTick := GetTickCount64;
+  WindowStartTick := GGetTickCount64;
   FailureCount := 0;
   BlockedUntilTick := 0;
 end;

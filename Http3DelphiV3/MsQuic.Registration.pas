@@ -24,14 +24,16 @@
 
 unit MsQuic.Registration;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   MsQuic.Types, MsQuic.ApiTable, MsQuic.Errors, System.SysUtils;
+{$ELSE}
+  MsQuic.Types, MsQuic.ApiTable, MsQuic.Errors, SysUtils;
+{$ENDIF}
 
 type
   TMsQuicRegistration = class

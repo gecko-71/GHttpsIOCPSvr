@@ -24,12 +24,24 @@
 
 unit GJWTManager;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
-  Winapi.Windows, SysUtils, Classes, SyncObjs, System.Threading, System.StrUtils,
+{$IFDEF MSWINDOWS}
+  Winapi.Windows,
+{$ENDIF}
+{$IFDEF FPC}
+  SysUtils, Classes, SyncObjs, System.Threading, StrUtils,
+  System.JSON, System.NetEncoding, Generics.Collections,
+  DateUtils, Math,
+{$ELSE}
+  SysUtils, Classes, SyncObjs, System.Threading, System.StrUtils,
   System.JSON, System.NetEncoding, System.Generics.Collections,
-  System.DateUtils, System.Hash, System.Math;
+  System.DateUtils, System.Math,
+{$ENDIF}
+  System.Hash, GPlatformCompat;
 
 type
   TJWTError = (
@@ -319,6 +331,8 @@ begin
 end;
 
 function TJWTManager.ValidateAlgorithm(const Algorithm: string): Boolean;
+var
+  AllowedAlg: string;
 begin
   Result := False;
   try
@@ -328,7 +342,7 @@ begin
       Exit;
     end;
 
-    for var AllowedAlg in FAllowedAlgorithms do
+    for AllowedAlg in FAllowedAlgorithms do
     begin
       if SameText(Algorithm, AllowedAlg) then
       begin
@@ -348,14 +362,15 @@ end;
 function TJWTManager.SecureCompare(const A, B: string): Boolean;
 var
   i, MaxLen, Diff: Integer;
+  aChar, bChar: Word;
 begin
   MaxLen := Max(Length(A), Length(B));
   Diff := Length(A) xor Length(B);
 
   for i := 1 to MaxLen do
   begin
-    var aChar: Word := 0;
-    var bChar: Word := 0;
+    aChar := 0;
+    bChar := 0;
     if i <= Length(A) then
       aChar := Ord(A[i]);
     if i <= Length(B) then
@@ -901,6 +916,7 @@ var
   CurrentTime: TDateTime;
   GeneratedJti: string;
   HeaderBytes, PayloadBytes: TBytes;
+  Pair: TJSONPair;
 begin
   Result := '';
   Header := nil;
@@ -927,7 +943,7 @@ begin
     Payload.AddPair('jti', GeneratedJti);
     if Assigned(CustomClaims) then
     begin
-      for var Pair in CustomClaims do
+      for Pair in CustomClaims do
       begin
         if not (SameText(Pair.JsonString.Value, 'sub') or
                 SameText(Pair.JsonString.Value, 'iss') or
@@ -1152,6 +1168,7 @@ procedure TJWTManager.PruneExpiredRevocations;
 var
   KeysToRemove: TList<string>;
   Pair: TPair<string, TDateTime>;
+  K: string;
 begin
   KeysToRemove := TList<string>.Create;
   try
@@ -1162,7 +1179,7 @@ begin
         if (Pair.Value > 0) and (Pair.Value < NowUTC) then
           KeysToRemove.Add(Pair.Key);
       end;
-      for var K in KeysToRemove do
+      for K in KeysToRemove do
         FRevokedTokens.Remove(K);
     finally
       FRevocationLock.Leave;
@@ -1172,6 +1189,7 @@ begin
   end;
 end;
 
+{$IFDEF MSWINDOWS}
 type
   PSECURITY_DESCRIPTOR = Pointer;
 
@@ -1229,6 +1247,7 @@ begin
     end;
   end;
 end;
+{$ENDIF}
 
 procedure TJWTManager.SaveRevocationsToFile(const APath: string);
 var
@@ -1236,6 +1255,7 @@ var
   K: string;
   ExpVal: TDateTime;
   TargetDir: string;
+  EncNoBom: TUTF8Encoding;
 begin
   if APath = '' then Exit;
   Root := TJSONObject.Create;
@@ -1259,10 +1279,11 @@ begin
       if (TargetDir <> '') and not DirectoryExists(TargetDir) then
         ForceDirectories(TargetDir);
 
+{$IFDEF MSWINDOWS}
       with TStringList.Create do
       try
         Text := Root.Format(2);
-        var EncNoBom := TUTF8Encoding.Create(False);
+        EncNoBom := TUTF8Encoding.Create(False);
         try
           SaveToFile(APath, EncNoBom);
         finally
@@ -1273,6 +1294,9 @@ begin
       end;
 
       RestrictRevocationFileAcl(APath);
+{$ELSE}
+      GCreatePrivateFile(APath, TEncoding.UTF8.GetBytes(Root.Format(2)));
+{$ENDIF}
     except
       on E: Exception do
         Logger.Error(Format('[JWT] Error saving revocations: %s', [E.Message]));

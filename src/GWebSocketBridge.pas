@@ -23,9 +23,12 @@
 }
 unit GWebSocketBridge;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows,
   Winapi.WinSock2,
   System.SysUtils,
@@ -38,6 +41,24 @@ uses
   OverlappedExPool,
   GSchannelTlsManager,
   GHttpsServerTypes;
+{$ELSE}
+  SysUtils,
+  TypInfo,
+  SyncObjs,
+  Generics.Collections,
+  GPlatformCompat,
+  GCompat.Sync,
+  GLogger,
+  WinApiAdditions,
+  GWebSocket,
+  OverlappedExPool,
+  GLinuxTlsManager,
+  GHttpsServerTypes;
+
+type
+  TSocket = TGSocket;
+  TWSBridgeLinuxSendFunc = reference to function(AOverlapped: POverlappedEx; AData: Pointer; ALen: Integer): Boolean;
+{$ENDIF}
 
 type
   TWSBridgeConnectNotify = reference to procedure(Session: TWebSocketSession);
@@ -69,6 +90,9 @@ type
     FOnCleanupConnection: TWSBridgeCleanupConnectionProc;
     FOnIssueWSARecv: TWSBridgeIssueWSARecvFunc;
     FOnTrackIPDisconnect: TWSBridgeTrackIPDisconnectProc;
+{$IFDEF LINUX}
+    FOnLinuxSend: TWSBridgeLinuxSendFunc;
+{$ENDIF}
   public
     constructor Create(
       ALock: TCriticalSection;
@@ -101,6 +125,9 @@ type
     property OnCleanupConnection: TWSBridgeCleanupConnectionProc read FOnCleanupConnection write FOnCleanupConnection;
     property OnIssueWSARecv: TWSBridgeIssueWSARecvFunc read FOnIssueWSARecv write FOnIssueWSARecv;
     property OnTrackIPDisconnect: TWSBridgeTrackIPDisconnectProc read FOnTrackIPDisconnect write FOnTrackIPDisconnect;
+{$IFDEF LINUX}
+    property OnLinuxSend: TWSBridgeLinuxSendFunc read FOnLinuxSend write FOnLinuxSend;
+{$ENDIF}
   end;
 
 implementation
@@ -292,7 +319,9 @@ begin
   WriteOverlapped^.IsTLS := OverlappedEx^.IsTLS;
   WriteOverlapped^.SkipIOCP := OverlappedEx^.SkipIOCP;
   WriteOverlapped^.ListenerPort := OverlappedEx^.ListenerPort;
+{$IFDEF MSWINDOWS}
   WriteOverlapped^.SSLContext := OverlappedEx^.SSLContext;
+{$ENDIF}
   WriteOverlapped^.SSLContextValid := OverlappedEx^.SSLContextValid;
   WriteOverlapped^.OpenSSLHandle := OverlappedEx^.OpenSSLHandle;
   WriteOverlapped^.OpenSSLRBio := OverlappedEx^.OpenSSLRBio;
@@ -325,6 +354,7 @@ begin
 
   TriggerWebSocketWrite(Session);
 
+{$IFDEF MSWINDOWS}
   if Assigned(FOnIssueWSARecv) and (not FOnIssueWSARecv(OverlappedEx)) then
   begin
     LastErr := WSAGetLastError;
@@ -334,6 +364,7 @@ begin
       Logger.Error('WSARecv failed in TransitionToWebSocket: %d', [LastErr]);
     CleanupWebSocketSession(Session, 'WSARecv failed on transition');
   end;
+{$ENDIF}
 end;
 
 procedure TWebSocketServerBridge.BroadcastWebSocket(const AText: string);
@@ -394,6 +425,7 @@ begin
     Result := 0;
 end;
 
+{$IFDEF MSWINDOWS}
 procedure TWebSocketServerBridge.TriggerWebSocketWrite(Session: TWebSocketSession);
 var
   PlainChunk, EncryptedChunk: TBytes;
@@ -590,6 +622,122 @@ begin
     end;
   end;
 end;
+{$ELSE}
+procedure TWebSocketServerBridge.TriggerWebSocketWrite(Session: TWebSocketSession);
+var
+  PlainChunk, EncryptedChunk: TBytes;
+  CurrentWriteOv: POverlappedEx;
+  TargetOv: POverlappedEx;
+  RetryWrite: Boolean;
+begin
+  if not Assigned(Session) or (Session.InCleanup <> 0) then
+    Exit;
+  CurrentWriteOv := Session.WriteOverlapped;
+  if not Assigned(CurrentWriteOv) then
+    Exit;
+
+  Session.AddRef;
+  try
+    repeat
+      RetryWrite := False;
+      if TInterlocked.CompareExchange(Session.WritePending, 1, 0) <> 0 then
+        Exit;
+
+      CurrentWriteOv := Session.WriteOverlapped;
+      if (Session.InCleanup <> 0) or not Assigned(CurrentWriteOv) then
+      begin
+        TInterlocked.Exchange(Session.WritePending, 0);
+        Exit;
+      end;
+
+      while (Session.InCleanup = 0) and Session.DequeueNextWrite(PlainChunk) do
+      begin
+        if CurrentWriteOv^.IsTLS and CurrentWriteOv^.SSLContextValid then
+        begin
+          if (not Assigned(FTlsManager)) or (not FTlsManager.EncryptBytesToSend(CurrentWriteOv^, PlainChunk, EncryptedChunk)) then
+          begin
+            TInterlocked.Exchange(Session.WritePending, 0);
+            CleanupWebSocketSession(Session, 'TLS encrypt error during WebSocket write');
+            Exit;
+          end;
+        end
+        else
+          EncryptedChunk := PlainChunk;
+
+        if Length(EncryptedChunk) > 0 then
+        begin
+          TargetOv := Session.ReadOverlapped;
+          if (TargetOv = nil) or (not Assigned(FOnLinuxSend)) or (not FOnLinuxSend(TargetOv, @EncryptedChunk[0], Length(EncryptedChunk))) then
+          begin
+            TInterlocked.Exchange(Session.WritePending, 0);
+            CleanupWebSocketSession(Session, 'Linux WebSocket PostWrite failed');
+            Exit;
+          end;
+        end;
+      end;
+
+      TInterlocked.Exchange(Session.WritePending, 0);
+      if (Session.InCleanup = 0) and Session.HasPendingWrites then
+        RetryWrite := True;
+    until not RetryWrite;
+  finally
+    Session.Release;
+  end;
+end;
+
+procedure TWebSocketServerBridge.CleanupWebSocketSession(Session: TWebSocketSession; const Reason: string);
+var
+  ReadOv: POverlappedEx;
+  WriteOv: POverlappedEx;
+begin
+  if not Assigned(Session) then
+    Exit;
+
+  if TInterlocked.CompareExchange(Session.InCleanup, 1, 0) <> 0 then
+    Exit;
+
+  ReadOv := Session.ReadOverlapped;
+  Session.ReadOverlapped := nil;
+  if Assigned(ReadOv) then
+    ReadOv^.WebSocketSession := nil;
+  if Assigned(Session.WriteOverlapped) then
+    Session.WriteOverlapped^.WebSocketSession := nil;
+
+  try
+    if Assigned(FOnDisconnectNotify) then
+    begin
+      try
+        FOnDisconnectNotify(Session, Reason);
+      except
+        on E: Exception do
+          Logger.Error('Exception in FOnWebSocketDisconnect: %s', [E.Message]);
+      end;
+    end;
+
+    if Assigned(FWebSocketManager) then
+      FWebSocketManager.RemoveSession(Session);
+
+    WriteOv := Session.DetachWriteOverlapped;
+    if Assigned(WriteOv) then
+    begin
+      if Assigned(FTlsManager) then
+        FTlsManager.ReleaseConnectionContext(WriteOv^);
+      SetLength(WriteOv^.ClientReceiveBuffer, 0);
+      WriteOv^.WebSocketSession := nil;
+      if Assigned(FOverlappedPool) then
+        FOverlappedPool.Release(WriteOv);
+    end;
+
+    if Assigned(ReadOv) and Assigned(FOnCleanupConnection) then
+      FOnCleanupConnection(ReadOv, Reason);
+
+    Session.Release;
+  except
+    on E: Exception do
+      Logger.Error('Exception in CleanupWebSocketSession: %s', [E.Message]);
+  end;
+end;
+{$ENDIF}
 
 procedure TWebSocketServerBridge.RegisterRoute(const APath: string; AOnMessageIntf: IInterface; AAuthType: TAuthorizationType; const ASupportedProtocols: TArray<string>);
 var

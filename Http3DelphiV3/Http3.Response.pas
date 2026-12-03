@@ -24,14 +24,16 @@
 
 unit Http3.Response;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   System.SysUtils, System.Classes, System.Generics.Collections,
+{$ELSE}
+  SysUtils, Classes, Generics.Collections,
+{$ENDIF}
   MsQuic.Types, MsQuic.ApiTable, Quic.Server;
 
 type

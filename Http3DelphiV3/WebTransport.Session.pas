@@ -24,18 +24,21 @@
 
 unit WebTransport.Session;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 {$ALIGN 8}
 {$MINENUMSIZE 4}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows,
   System.SysUtils,
   System.SyncObjs,
+{$ELSE}
+  SysUtils,
+  SyncObjs,
+{$ENDIF}
   MsQuic.Types,
   MsQuic.ApiTable,
   MsQuic.Errors,

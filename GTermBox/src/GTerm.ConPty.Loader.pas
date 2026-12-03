@@ -25,6 +25,7 @@ unit GTerm.ConPty.Loader;
 
 interface
 
+{$IFDEF MSWINDOWS}
 uses
   Winapi.Windows, System.SysUtils;
 
@@ -64,8 +65,24 @@ type
     class procedure ClosePseudoConsole(hPC: HPCON);
     class function IsAvailable: Boolean;
   end;
+{$ELSE}
+uses
+  SysUtils;
+
+type
+  PHPCON = Pointer;
+  HPCON = THandle;
+
+  TGTermConPtyLoader = class
+  public
+    class procedure Initialize;
+    class function IsAvailable: Boolean;
+  end;
+{$ENDIF}
 
 implementation
+
+{$IFDEF MSWINDOWS}
 
 class function TGTermConPtyLoader.TryBind(AModule: HMODULE): Boolean;
 begin
@@ -153,14 +170,26 @@ begin
   Initialize;
   Result := Assigned(FCreatePseudoConsole);
 end;
+{$ELSE}
+class procedure TGTermConPtyLoader.Initialize;
+begin
+end;
+
+class function TGTermConPtyLoader.IsAvailable: Boolean;
+begin
+  Result := True;
+end;
+{$ENDIF}
 
 initialization
 
 finalization
+{$IFDEF MSWINDOWS}
   if (TGTermConPtyLoader.FModule <> 0) and (TGTermConPtyLoader.FModule <> GetModuleHandle('kernel32.dll')) then
   begin
     FreeLibrary(TGTermConPtyLoader.FModule);
     TGTermConPtyLoader.FModule := 0;
   end;
+{$ENDIF}
 
 end.

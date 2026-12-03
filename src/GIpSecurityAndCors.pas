@@ -23,15 +23,27 @@
 }
 unit GIpSecurityAndCors;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows,
   Winapi.WinSock2,
+{$ENDIF}
+{$IFDEF FPC}
+  SysUtils,
+  StrUtils,
+  SyncObjs,
+  Generics.Collections,
+{$ELSE}
   System.SysUtils,
   System.StrUtils,
   System.SyncObjs,
   System.Generics.Collections,
+{$ENDIF}
+  GPlatformCompat,
   GLogger,
   GRequest,
   GResponse,
@@ -51,7 +63,7 @@ type
   public
     constructor Create;
     destructor Destroy; override;
-    function ExtractClientIP(ClientSocket: TSocket; ListenSocket: TSocket): string;
+    function ExtractClientIP(ClientSocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF}; ListenSocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF}): string;
     function TrackIPConnect(const AIP: string): Boolean;
     procedure TrackIPDisconnect(const AIP: string);
     procedure PruneInactiveIPTrackers;
@@ -116,7 +128,7 @@ begin
   FIPTracker := TDictionary<string, TIPClientInfo>.Create;
   FIPTrackerLock := TCriticalSection.Create;
   FIPTrackerInactiveTimeoutMs := 300000;
-  FLastIPPruneTick := GetTickCount64;
+  FLastIPPruneTick := GGetTickCount64;
   FMaxConnectionsPerIP := 10000;
   FEnableIPRateLimiting := False;
   FMaxRequestsPerIPPerSecond := 1000;
@@ -142,7 +154,8 @@ begin
   inherited Destroy;
 end;
 
-function TIpSecurityTracker.ExtractClientIP(ClientSocket: TSocket; ListenSocket: TSocket): string;
+function TIpSecurityTracker.ExtractClientIP(ClientSocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF}; ListenSocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF}): string;
+{$IFDEF MSWINDOWS}
 var
   PeerAddr: TSockAddrIn;
   AddrLen: Integer;
@@ -164,6 +177,11 @@ begin
       Result := string(P);
   end;
 end;
+{$ELSE}
+begin
+  Result := GGetPeerIPv4(ClientSocket);
+end;
+{$ENDIF}
 
 function TIpSecurityTracker.TrackIPConnect(const AIP: string): Boolean;
 var
@@ -211,7 +229,7 @@ begin
       if Info.ActiveConnections > 0 then
         Dec(Info.ActiveConnections);
 
-      if (Info.ActiveConnections <= 0) and (GetTickCount64 - Info.WindowStartTick > FIPTrackerInactiveTimeoutMs) then
+      if (Info.ActiveConnections <= 0) and (GGetTickCount64 - Info.WindowStartTick > FIPTrackerInactiveTimeoutMs) then
       begin
         FIPTracker.Remove(AIP);
         Info.Free;
@@ -233,7 +251,7 @@ begin
   if not Assigned(FIPTracker) or not Assigned(FIPTrackerLock) then
     Exit;
 
-  NowTick := GetTickCount64;
+  NowTick := GGetTickCount64;
   IPList := nil;
 
   FIPTrackerLock.Enter;
@@ -270,6 +288,13 @@ end;
 function TIpSecurityTracker.GetTrackedIPCount: Integer;
 begin
   Result := 0;
+{$IFNDEF MSWINDOWS}
+  if (GGetTickCount64 - FLastIPPruneTick) >= 5000 then
+  begin
+    FLastIPPruneTick := GGetTickCount64;
+    PruneInactiveIPTrackers;
+  end;
+{$ENDIF}
   if Assigned(FIPTrackerLock) and Assigned(FIPTracker) then
   begin
     FIPTrackerLock.Enter;
@@ -290,7 +315,7 @@ begin
   if not FEnableIPRateLimiting or (AIP = '') or (FMaxRequestsPerIPPerSecond <= 0) then
     Exit;
 
-  NowTick := GetTickCount64;
+  NowTick := GGetTickCount64;
   FIPTrackerLock.Enter;
   try
     if not FIPTracker.TryGetValue(AIP, Info) then
@@ -323,7 +348,7 @@ begin
   Result := True;
   if ARemoteIP = '' then
     Exit;
-  NowTick := GetTickCount64;
+  NowTick := GGetTickCount64;
   FIPTrackerLock.Enter;
   try
     if FIPTracker.TryGetValue(ARemoteIP, Info) then
@@ -368,7 +393,7 @@ var
 begin
   if ARemoteIP = '' then
     Exit;
-  NowTick := GetTickCount64;
+  NowTick := GGetTickCount64;
   FIPTrackerLock.Enter;
   try
     if not FIPTracker.TryGetValue(ARemoteIP, Info) then

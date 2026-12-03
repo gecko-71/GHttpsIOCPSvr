@@ -23,13 +23,23 @@
 }
 unit GRequestHeaderValidator;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF FPC}
+  SysUtils,
+  Classes,
+  StrUtils,
+  Character,
+{$ELSE}
   System.SysUtils,
   System.Classes,
   System.StrUtils,
   System.Character,
+{$ENDIF}
+  GPlatformCompat,
   GRequestTypes;
 
 type
@@ -500,12 +510,12 @@ begin
       ErrorMsg := 'Header name too long (>256 characters)';
       Exit;
     end;
-    if ((Len = 4) and SameText(Name, 'Host')) or
-       ((Len = 10) and (SameText(Name, 'User-Agent') or SameText(Name, 'Connection'))) or
-       ((Len = 6) and SameText(Name, 'Accept')) or
-       ((Len = 14) and SameText(Name, 'Content-Length')) or
-       ((Len = 12) and SameText(Name, 'Content-Type')) or
-       ((Len = 15) and (SameText(Name, 'Accept-Encoding') or SameText(Name, 'Accept-Language'))) then
+    if ((Len = 4) and GSameTextASCII(Name, 'Host')) or
+       ((Len = 10) and (GSameTextASCII(Name, 'User-Agent') or GSameTextASCII(Name, 'Connection'))) or
+       ((Len = 6) and GSameTextASCII(Name, 'Accept')) or
+       ((Len = 14) and GSameTextASCII(Name, 'Content-Length')) or
+       ((Len = 12) and GSameTextASCII(Name, 'Content-Type')) or
+       ((Len = 15) and (GSameTextASCII(Name, 'Accept-Encoding') or GSameTextASCII(Name, 'Accept-Language'))) then
     begin
       Result := True;
       Exit;
@@ -535,7 +545,7 @@ begin
   except
     on E: Exception do
     begin
-      ErrorMsg := 'Header name validation error: ' + E.Message;
+      ErrorMsg := 'Header name validation error: ' + {$IFDEF FPC}string(E.Message){$ELSE}E.Message{$ENDIF};
       Result := False;
     end;
   end;
@@ -562,7 +572,7 @@ begin
     end;
   end;
 
-  if not ((Length(AHeaderName) = 13) and SameText(AHeaderName, 'Authorization')) and HasSuspiciousPatterns(Value) then
+  if not ((Length(AHeaderName) = 13) and GSameTextASCII(AHeaderName, 'Authorization')) and HasSuspiciousPatterns(Value) then
   begin
     ErrorMsg := 'Suspicious patterns (potential XSS, SQLi) detected in header value.';
     Exit(False);
@@ -710,7 +720,7 @@ begin
     HostCount := 0;
     for I := 0 to Headers.Count - 1 do
     begin
-      Line := Headers[I];
+      Line := {$IFDEF FPC}UTF8ToString(RawByteString(Headers[I])){$ELSE}Headers[I]{$ENDIF};
       ColonPos := Pos(':', Line);
       if ColonPos > 0 then
       begin
@@ -735,7 +745,7 @@ begin
         else if Name = 'content-length' then
         begin
           Inc(ContentLengthCount);
-          ContentLengthValues.Add(Value);
+          ContentLengthValues.Add({$IFDEF FPC}AnsiString(UTF8Encode(Value)){$ELSE}Value{$ENDIF});
           HasContentLength := True;
         end
         else if Name = 'transfer-encoding' then

@@ -23,31 +23,58 @@
 }
 program mTLSAuthSimpleServer;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
 {$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$IFNDEF FPC}
+  {$R *.res}
+{$ENDIF}
 
 uses
+  {$IFDEF FPC}
+  {$IFNDEF FPC_HEAPTRC}
+    cmem,
+  {$ENDIF}
+    cthreads,
+    cwstring,
+  {$ENDIF}
   {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
   FASTMM5,
   {$IFEND}
   GLogger,
+  {$IFDEF FPC}
+  SysUtils,
+  Classes,
+  DateUtils,
+  SyncObjs,
+  {$ELSE}
   System.SysUtils,
   System.Classes,
-  System.IOUtils,
-  System.JSON,
   System.DateUtils,
   System.SyncObjs,
+  {$ENDIF}
+  System.IOUtils,
+  System.JSON,
   System.Hash,
   System.NetEncoding,
+  {$IFDEF MSWINDOWS}
   Winapi.Windows,
   Winapi.WinSock2,
+  {$ENDIF}
+  WinApiAdditions in '..\..\src\WinApiAdditions.pas',
+  GPlatformCompat in '..\..\src\GPlatformCompat.pas',
   GHttpsServerIOCP in '..\..\src\GHttpsServerIOCP.pas',
   GWebSocket in '..\..\src\GWebSocket.pas',
   GJWTManager in '..\..\src\GJWTManager.pas',
   GRequest in '..\..\src\GRequest.pas',
   GRequestBody in '..\..\src\GRequestBody.pas',
   GResponse in '..\..\src\GResponse.pas',
-  OverlappedExPool in '..\..\src\OverlappedExPool.pas',
-  WinApiAdditions in '..\..\src\WinApiAdditions.pas';
+  OverlappedExPool in '..\..\src\OverlappedExPool.pas';
 
 var
   HttpsPortParam: Integer = 8454;
@@ -60,12 +87,12 @@ var
   DerBytes: TBytes;
   Stream: TBytesStream;
 begin
-  if FileExists('server_certificates\client.sha256') then
-    Exit(UpperCase(Trim(TFile.ReadAllText('server_certificates\client.sha256'))));
+  if GFileExists('server_certificates\client.sha256') then
+    Exit(UpperCase(Trim(GReadAllTextUtf8('server_certificates\client.sha256'))));
 
-  if FileExists('server_certificates\client.crt') then
+  if GFileExists('server_certificates\client.crt') then
   begin
-    CertText := TFile.ReadAllText('server_certificates\client.crt');
+    CertText := GReadAllTextUtf8('server_certificates\client.crt');
     CertText := CertText.Replace('-----BEGIN CERTIFICATE-----', '')
                         .Replace('-----END CERTIFICATE-----', '')
                         .Replace(#13, '').Replace(#10, '').Trim;
@@ -88,7 +115,7 @@ begin
     SetInOutRes(0);
     PinnedClientThumbprint := LoadClientThumbprint;
 
-    GLog.InitDefault('', True, True);
+    GLog.InitDefault(GPathCombine(GExtractFilePath(GParamStr(0)), 'Log', 'mTLSAuthSimpleServer.log'), True, True);
 
     Logger.Info('============================================================');
     Logger.Info('  GHttpsIOCPSvr DEMO 11: Simple mTLS Direct Trust Server');
@@ -114,7 +141,7 @@ begin
       Server.OnValidateClientCertificate :=
         function(const CertInfo: TGClientCertInfo): Boolean
         begin
-          if (PinnedClientThumbprint <> '') and SameText(CertInfo.ThumbprintSHA256, PinnedClientThumbprint) then
+          if (PinnedClientThumbprint <> '') and GSameTextASCII(CertInfo.ThumbprintSHA256, PinnedClientThumbprint) then
           begin
             Logger.Info('[mTLS AUTH] SUCCESS: Client %s verified via Pendrive Direct Trust (SHA-256: %s)',
               [CertInfo.CommonName, CertInfo.ThumbprintSHA256]);
@@ -175,7 +202,7 @@ begin
   except
     on E: Exception do
     begin
-      Writeln('[ERROR] Fatal exception: ', E.Message);
+      Writeln('[ERROR] Fatal exception: ', string(E.Message));
       ExitCode := 1;
     end;
   end;

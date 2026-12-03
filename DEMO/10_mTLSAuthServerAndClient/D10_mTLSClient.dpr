@@ -23,13 +23,35 @@
 }
 program D10_mTLSClient;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
 {$APPTYPE CONSOLE}
+{$ENDIF}
 
 uses
+  {$IFDEF FPC}
+  {$IFNDEF FPC_HEAPTRC}
+    cmem,
+  {$ENDIF}
+    cthreads,
+    cwstring,
+  {$ENDIF}
+  {$IFDEF FPC}
+  SysUtils,
+  GPlatformCompat,
+  Classes,
+  {$ELSE}
   System.SysUtils,
+  GPlatformCompat,
   System.Classes,
+  {$ENDIF}
   System.IOUtils,
+  {$IFDEF MSWINDOWS}
   Winapi.Windows,
+  {$ENDIF}
   WinApiAdditions in '..\..\src\WinApiAdditions.pas',
   MtlsClientUtils in 'MtlsClientUtils.pas';
 
@@ -46,7 +68,7 @@ begin
   Writeln('------------------------------------------------------------');
   Writeln('[SCENARIO 1] Connecting with VALID Client Certificate (CA Signed)');
   Writeln('------------------------------------------------------------');
-  PfxPath := TPath.Combine(CertsDir, 'client_valid.pfx');
+  PfxPath := GPathCombine(CertsDir, 'client_valid.pfx');
   Writeln('Using PFX: ', PfxPath);
 
   Writeln('>> Requesting GET /api/client-identity...');
@@ -109,7 +131,7 @@ begin
   Writeln('------------------------------------------------------------');
   Writeln('[SCENARIO 3] Connecting with UNTRUSTED/ROGUE CA Certificate');
   Writeln('------------------------------------------------------------');
-  PfxPath := TPath.Combine(CertsDir, 'client_untrusted.pfx');
+  PfxPath := GPathCombine(CertsDir, 'client_untrusted.pfx');
   Writeln('Using PFX: ', PfxPath);
   Writeln('>> Requesting GET /api/client-identity...');
   Res := SendMtlsRequest(ServerHost, ServerPort, '/api/client-identity', 'GET', PfxPath, '1234', '');
@@ -136,7 +158,7 @@ begin
   Writeln('------------------------------------------------------------');
   Writeln('[SCENARIO 4] Connecting with EXPIRED Certificate');
   Writeln('------------------------------------------------------------');
-  PfxPath := TPath.Combine(CertsDir, 'client_expired.pfx');
+  PfxPath := GPathCombine(CertsDir, 'client_expired.pfx');
   Writeln('Using PFX: ', PfxPath);
   Writeln('>> Requesting GET /api/client-identity...');
   Res := SendMtlsRequest(ServerHost, ServerPort, '/api/client-identity', 'GET', PfxPath, '1234', '');
@@ -163,7 +185,7 @@ begin
   Writeln('------------------------------------------------------------');
   Writeln('[SCENARIO 5] Connecting with PINNED Certificate (Direct Trust)');
   Writeln('------------------------------------------------------------');
-  PfxPath := TPath.Combine(CertsDir, 'client_pinned.pfx');
+  PfxPath := GPathCombine(CertsDir, 'client_pinned.pfx');
   Writeln('Using PFX: ', PfxPath);
 
   Writeln('>> Requesting GET /api/client-identity...');
@@ -205,10 +227,10 @@ begin
 
   if GetConfiguredTlsProvider(tpSchannel) = tpSchannel then
   begin
-    EnsurePfxInStore(TPath.Combine(CertsDir, 'client_valid.pfx'), '1234');
-    EnsurePfxInStore(TPath.Combine(CertsDir, 'client_untrusted.pfx'), '1234');
-    EnsurePfxInStore(TPath.Combine(CertsDir, 'client_expired.pfx'), '1234');
-    EnsurePfxInStore(TPath.Combine(CertsDir, 'client_pinned.pfx'), '1234');
+    EnsurePfxInStore(GPathCombine(CertsDir, 'client_valid.pfx'), '1234');
+    EnsurePfxInStore(GPathCombine(CertsDir, 'client_untrusted.pfx'), '1234');
+    EnsurePfxInStore(GPathCombine(CertsDir, 'client_expired.pfx'), '1234');
+    EnsurePfxInStore(GPathCombine(CertsDir, 'client_pinned.pfx'), '1234');
   end;
 
   RunScenarioValidCert;
@@ -279,9 +301,9 @@ begin
     ArgIdx := 1;
     while ArgIdx <= ParamCount do
     begin
-      CurArg := ParamStr(ArgIdx);
+      CurArg := GParamStr(ArgIdx);
       LowArg := LowerCase(CurArg);
-      if SameText(CurArg, '--all') or SameText(CurArg, '-a') or SameText(CurArg, 'A') then
+      if GSameTextASCII(CurArg, '--all') or GSameTextASCII(CurArg, '-a') or GSameTextASCII(CurArg, 'A') then
         RunAllFlag := True
       else if (LowArg = '-tls') or (LowArg = '--tls') then
         Inc(ArgIdx)
@@ -294,7 +316,7 @@ begin
         if (PosIdx = 1) and (ServerHost = '') then
           ServerHost := CurArg
         else if PosIdx = 2 then
-          ServerPort := StrToIntDef(CurArg, 8453);
+          ServerPort := GStrToIntDef(CurArg, 8453);
       end;
       Inc(ArgIdx);
     end;
@@ -304,11 +326,11 @@ begin
     if ServerHost = '' then
       ServerHost := GetPrimaryIPv4Address;
 
-    CertsDir := TPath.Combine(ExtractFilePath(ParamStr(0)), 'cercts_client');
-    if not DirectoryExists(CertsDir) then
+    CertsDir := GPathCombine(GExtractFilePath(GParamStr(0)), 'cercts_client');
+    if not GDirectoryExists(CertsDir) then
     begin
-      FallbackDir := TPath.Combine(ExtractFilePath(ParamStr(0)), 'certs_client');
-      if DirectoryExists(FallbackDir) then
+      FallbackDir := GPathCombine(GExtractFilePath(GParamStr(0)), 'certs_client');
+      if GDirectoryExists(FallbackDir) then
         CertsDir := FallbackDir;
     end;
 
@@ -319,7 +341,7 @@ begin
   except
     on E: Exception do
     begin
-      Writeln('[ERROR] Exception: ', E.Message);
+      Writeln('[ERROR] Exception: ', string(E.Message));
       ExitCode := 1;
     end;
   end;

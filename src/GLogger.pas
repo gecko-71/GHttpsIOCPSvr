@@ -117,7 +117,7 @@ uses
   Classes,
   SyncObjs,
   DateUtils
-  {$IFDEF UNIX}, BaseUnix{$ENDIF}
+  {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF}
 {$ELSE}
   System.Classes,
   System.SyncObjs,
@@ -208,7 +208,7 @@ begin
     on E: Exception do
     begin
       AtomicInc64(GErrorTotal);
-      Result := AFmt + ' [FORMAT_ERROR: ' + E.Message + ']';
+      Result := AFmt + ' [FORMAT_ERROR: ' + {$IFDEF FPC}string(E.Message){$ELSE}E.Message{$ENDIF} + ']';
     end;
   end;
 end;
@@ -669,6 +669,7 @@ end;
 function EncodeSanitizedUtf8(const AMsg: string): UTF8String;
 var
   SLen, MaxLen, OutPos: Integer;
+  Buf: RawByteString;
 begin
   SLen := Length(AMsg);
   if SLen = 0 then
@@ -677,10 +678,12 @@ begin
     Exit;
   end;
   MaxLen := SLen * 3;
-  SetLength(Result, MaxLen);
+  SetLength(Buf, MaxLen);
   OutPos := 0;
-  StackAppendUtf8Ptr(PAnsiChar(Pointer(Result)), MaxLen, OutPos, PWideChar(Pointer(AMsg)), SLen);
-  SetLength(Result, OutPos);
+  StackAppendUtf8Ptr(PAnsiChar(Pointer(Buf)), MaxLen, OutPos, PWideChar(Pointer(AMsg)), SLen);
+  SetLength(Buf, OutPos);
+  SetCodePage(Buf, 65001, False);
+  Result := UTF8String(Buf);
 end;
 
 function StackAppendUInt64(ADest: PAnsiChar; ADestCap: Integer; var APos: Integer; AUVal: UInt64): Boolean;
@@ -716,8 +719,12 @@ begin
     Result := False;
     Exit;
   end;
-  Move(Digits[P], ADest[APos], 24 - P);
-  Inc(APos, 24 - P);
+  while P < 24 do
+  begin
+    ADest[APos] := Digits[P];
+    Inc(APos);
+    Inc(P);
+  end;
   Result := True;
 end;
 
@@ -766,8 +773,12 @@ begin
     Result := False;
     Exit;
   end;
-  Move(Digits[P], ADest[APos], 24 - P);
-  Inc(APos, 24 - P);
+  while P < 24 do
+  begin
+    ADest[APos] := Digits[P];
+    Inc(APos);
+    Inc(P);
+  end;
   Result := True;
 end;
 
@@ -989,6 +1000,169 @@ begin
 {$ENDIF}
 end;
 
+function IsPathRooted(const P: string): Boolean;
+begin
+  if P = '' then
+    Exit(False);
+{$IFDEF MSWINDOWS}
+  if (Length(P) >= 2) and (P[2] = ':') then
+    Exit(True);
+  if (P[1] = '\') or (P[1] = '/') then
+    Exit(True);
+  Result := False;
+{$ELSE}
+  Result := (P[1] = '/');
+{$ENDIF}
+end;
+
+function GLogParamStr(AIndex: Integer): string;
+begin
+{$IFDEF FPC}
+  Result := string(ParamStr(AIndex));
+{$ELSE}
+  Result := ParamStr(AIndex);
+{$ENDIF}
+end;
+
+function GLogExtractFilePath(const APath: string): string;
+begin
+{$IFDEF FPC}
+  Result := UTF8ToString(RawByteString(ExtractFilePath(AnsiString(UTF8Encode(APath)))));
+{$ELSE}
+  Result := ExtractFilePath(APath);
+{$ENDIF}
+end;
+
+function GLogExtractFileDir(const APath: string): string;
+begin
+{$IFDEF FPC}
+  Result := UTF8ToString(RawByteString(ExtractFileDir(AnsiString(UTF8Encode(APath)))));
+{$ELSE}
+  Result := ExtractFileDir(APath);
+{$ENDIF}
+end;
+
+function GLogExtractFileName(const APath: string): string;
+begin
+{$IFDEF FPC}
+  Result := UTF8ToString(RawByteString(ExtractFileName(AnsiString(UTF8Encode(APath)))));
+{$ELSE}
+  Result := ExtractFileName(APath);
+{$ENDIF}
+end;
+
+function GLogExtractFileExt(const APath: string): string;
+begin
+{$IFDEF FPC}
+  Result := UTF8ToString(RawByteString(ExtractFileExt(AnsiString(UTF8Encode(APath)))));
+{$ELSE}
+  Result := ExtractFileExt(APath);
+{$ENDIF}
+end;
+
+function GLogChangeFileExt(const APath, AExt: string): string;
+begin
+{$IFDEF FPC}
+  Result := UTF8ToString(RawByteString(ChangeFileExt(AnsiString(UTF8Encode(APath)), AnsiString(UTF8Encode(AExt)))));
+{$ELSE}
+  Result := ChangeFileExt(APath, AExt);
+{$ENDIF}
+end;
+
+function GLogExpandFileName(const APath: string): string;
+begin
+{$IFDEF FPC}
+  Result := UTF8ToString(RawByteString(ExpandFileName(AnsiString(UTF8Encode(APath)))));
+{$ELSE}
+  Result := ExpandFileName(APath);
+{$ENDIF}
+end;
+
+function GLogIncludeTrailingPathDelimiter(const APath: string): string;
+begin
+{$IFDEF FPC}
+  Result := UTF8ToString(RawByteString(IncludeTrailingPathDelimiter(AnsiString(UTF8Encode(APath)))));
+{$ELSE}
+  Result := IncludeTrailingPathDelimiter(APath);
+{$ENDIF}
+end;
+
+function GLogFileExists(const APath: string): Boolean;
+begin
+{$IFDEF FPC}
+  Result := FileExists(AnsiString(UTF8Encode(APath)));
+{$ELSE}
+  Result := FileExists(APath);
+{$ENDIF}
+end;
+
+function GLogDirectoryExists(const APath: string): Boolean;
+begin
+{$IFDEF FPC}
+  Result := DirectoryExists(AnsiString(UTF8Encode(APath)));
+{$ELSE}
+  Result := DirectoryExists(APath);
+{$ENDIF}
+end;
+
+function GLogForceDirectories(const APath: string): Boolean;
+begin
+{$IFDEF FPC}
+  Result := ForceDirectories(AnsiString(UTF8Encode(APath)));
+{$ELSE}
+  Result := ForceDirectories(APath);
+{$ENDIF}
+end;
+
+function GLogSameFileName(const A, B: string): Boolean;
+begin
+{$IFDEF FPC}
+  Result := SameFileName(AnsiString(UTF8Encode(A)), AnsiString(UTF8Encode(B)));
+{$ELSE}
+  Result := SameFileName(A, B);
+{$ENDIF}
+end;
+
+function GLogCompareStr(const A, B: string): Integer;
+begin
+{$IFDEF FPC}
+  Result := CompareStr(AnsiString(UTF8Encode(A)), AnsiString(UTF8Encode(B)));
+{$ELSE}
+  Result := CompareStr(A, B);
+{$ENDIF}
+end;
+
+function NormalizeLogPath(const AFileName: string): string;
+var
+  S: string;
+  ExeDir: string;
+begin
+  Result := AFileName;
+  if Result = '' then
+    Exit;
+  S := Result;
+{$IFDEF MSWINDOWS}
+  S := StringReplace(S, '/', '\', [rfReplaceAll]);
+  while (Length(S) >= 2) and (S[1] = '.') and (S[2] = '\') do
+    Delete(S, 1, 2);
+{$ELSE}
+  S := StringReplace(S, '\', '/', [rfReplaceAll]);
+  while (Length(S) >= 2) and (S[1] = '.') and (S[2] = '/') do
+    Delete(S, 1, 2);
+{$ENDIF}
+  if not IsPathRooted(S) then
+  begin
+    ExeDir := GLogExtractFilePath(GLogExpandFileName(GLogParamStr(0)));
+    if ExeDir <> '' then
+    begin
+      if (ExeDir[Length(ExeDir)] <> '/') and (ExeDir[Length(ExeDir)] <> '\') then
+        ExeDir := ExeDir + PathDelim;
+      S := ExeDir + S;
+    end;
+  end;
+  Result := S;
+end;
+
 procedure OpenLogFile(ACurDay: Integer);
 var
   LogDir: string;
@@ -999,9 +1173,10 @@ begin
   if IsLogFileOpen or (not GEnableFile) or (GConfig.FileName = '') then
     Exit;
 
-  LogDir := ExtractFileDir(GConfig.FileName);
-  if (LogDir <> '') and (not DirectoryExists(LogDir)) then
-    ForceDirectories(LogDir);
+  GConfig.FileName := NormalizeLogPath(GConfig.FileName);
+  LogDir := GLogExtractFileDir(GConfig.FileName);
+  if (LogDir <> '') and (not GLogDirectoryExists(LogDir)) then
+    GLogForceDirectories(LogDir);
 
 {$IFDEF MSWINDOWS}
   GFileHandle := CreateFileW(
@@ -1024,23 +1199,23 @@ begin
   else
     GFileSize := 0;
 {$ELSE}
-  if FileExists(GConfig.FileName) then
+  if GLogFileExists(GConfig.FileName) then
   begin
-    GFileStream := TFileStream.Create(GConfig.FileName, fmOpenWrite or fmShareDenyNone);
+    GFileStream := TFileStream.Create({$IFDEF FPC}AnsiString(UTF8Encode(GConfig.FileName)){$ELSE}GConfig.FileName{$ENDIF}, fmOpenWrite or fmShareDenyNone);
     GFileSize := GFileStream.Seek(0, soEnd);
   end
   else
   begin
-    GFileStream := TFileStream.Create(GConfig.FileName, fmCreate or fmShareDenyNone);
+    GFileStream := TFileStream.Create({$IFDEF FPC}AnsiString(UTF8Encode(GConfig.FileName)){$ELSE}GConfig.FileName{$ENDIF}, fmCreate or fmShareDenyNone);
     GFileSize := 0;
   end;
-{$IFDEF POSIX}
+{$IF DEFINED(POSIX) OR DEFINED(UNIX)}
   {$IFDEF FPC}
   fpfcntl(GFileStream.Handle, F_SETFL, fpfcntl(GFileStream.Handle, F_GETFL, 0) or O_APPEND);
   {$ELSE}
   fcntl(GFileStream.Handle, F_SETFL, fcntl(GFileStream.Handle, F_GETFL, 0) or O_APPEND);
   {$ENDIF}
-{$ENDIF}
+{$IFEND}
 {$ENDIF}
   if (GLastFileDay = 0) and (GFileSize > 0) then
   begin
@@ -1131,16 +1306,16 @@ var
   PrefixLen, I: Integer;
 begin
   Result := False;
-  ExtOnly := ExtractFileExt(AFileNameOnly);
-  if not SameFileName(ExtOnly, AExtName) then
+  ExtOnly := GLogExtractFileExt(AFileNameOnly);
+  if not GLogSameFileName(ExtOnly, AExtName) then
     Exit;
 
-  NameNoExt := ChangeFileExt(AFileNameOnly, '');
+  NameNoExt := GLogChangeFileExt(AFileNameOnly, '');
   Prefix := ABaseFileOnly + '_';
   PrefixLen := Length(Prefix);
   if Length(NameNoExt) < PrefixLen + 14 then
     Exit;
-  if not SameFileName(Copy(NameNoExt, 1, PrefixLen), Prefix) then
+  if not GLogSameFileName(Copy(NameNoExt, 1, PrefixLen), Prefix) then
     Exit;
 
   for I := PrefixLen + 1 to PrefixLen + 4 do
@@ -1173,48 +1348,60 @@ begin
   Result := True;
 end;
 
+function GLogLastDelimiter(ACh: WideChar; const AStr: string): Integer;
+var
+  I: Integer;
+begin
+  for I := Length(AStr) downto 1 do
+    if AStr[I] = ACh then
+      Exit(I);
+  Result := 0;
+end;
+
 function CompareArchiveFileNames(List: TStringList; Index1, Index2: Integer): Integer;
 var
-  Name1, Name2, Base1, Base2, Date1, Date2, SeqStr1, SeqStr2: string;
+  Name1, Name2, Base1, Base2, Date1, Date2, SeqStr1, SeqStr2, Item1, Item2: string;
   LastUnderscore1, LastUnderscore2, Seq1, Seq2: Integer;
 begin
-  Name1 := ChangeFileExt(ExtractFileName(List[Index1]), '');
-  Name2 := ChangeFileExt(ExtractFileName(List[Index2]), '');
-  LastUnderscore1 := LastDelimiter('_', Name1);
-  LastUnderscore2 := LastDelimiter('_', Name2);
+  Item1 := {$IFDEF FPC}UTF8ToString(RawByteString(List[Index1])){$ELSE}List[Index1]{$ENDIF};
+  Item2 := {$IFDEF FPC}UTF8ToString(RawByteString(List[Index2])){$ELSE}List[Index2]{$ENDIF};
+  Name1 := GLogChangeFileExt(GLogExtractFileName(Item1), '');
+  Name2 := GLogChangeFileExt(GLogExtractFileName(Item2), '');
+  LastUnderscore1 := GLogLastDelimiter('_', Name1);
+  LastUnderscore2 := GLogLastDelimiter('_', Name2);
   if (LastUnderscore1 > 11) and (LastUnderscore2 > 11) and
      (Name1[LastUnderscore1 - 11] = '_') and (Name2[LastUnderscore2 - 11] = '_') then
   begin
     Base1 := Copy(Name1, 1, LastUnderscore1 - 12);
     Base2 := Copy(Name2, 1, LastUnderscore2 - 12);
-    if not SameFileName(Base1, Base2) then
+    if not GLogSameFileName(Base1, Base2) then
     begin
-      Result := CompareStr(Base1, Base2);
+      Result := GLogCompareStr(Base1, Base2);
       Exit;
     end;
     Date1 := Copy(Name1, LastUnderscore1 - 10, 10);
     Date2 := Copy(Name2, LastUnderscore2 - 10, 10);
     if Date1 <> Date2 then
     begin
-      Result := CompareStr(Date1, Date2);
+      Result := GLogCompareStr(Date1, Date2);
       Exit;
     end;
     SeqStr1 := Copy(Name1, LastUnderscore1 + 1, MaxInt);
     SeqStr2 := Copy(Name2, LastUnderscore2 + 1, MaxInt);
-    Seq1 := StrToIntDef(SeqStr1, 0);
-    Seq2 := StrToIntDef(SeqStr2, 0);
+    Seq1 := StrToIntDef({$IFDEF FPC}AnsiString(SeqStr1){$ELSE}SeqStr1{$ENDIF}, 0);
+    Seq2 := StrToIntDef({$IFDEF FPC}AnsiString(SeqStr2){$ELSE}SeqStr2{$ENDIF}, 0);
     if Seq1 <> Seq2 then
     begin
       Result := Seq1 - Seq2;
       Exit;
     end;
   end;
-  Result := CompareStr(List[Index1], List[Index2]);
+  Result := GLogCompareStr(Item1, Item2);
 end;
 
 procedure EnforceFileRetention(const ABaseName, AExtName: string; AMaxFiles: Integer);
 var
-  DirPath, Pattern, FullCand, BaseFileOnly: string;
+  DirPath, Pattern, FullCand, BaseFileOnly, SrName: string;
   SR: TSearchRec;
   Files: TStringList;
   I, DeleteCount: Integer;
@@ -1222,25 +1409,26 @@ begin
   if AMaxFiles <= 0 then
     Exit;
 
-  DirPath := ExtractFilePath(ABaseName);
+  DirPath := GLogExtractFilePath(ABaseName);
   if DirPath <> '' then
-    DirPath := IncludeTrailingPathDelimiter(DirPath);
-  BaseFileOnly := ExtractFileName(ABaseName);
+    DirPath := GLogIncludeTrailingPathDelimiter(DirPath);
+  BaseFileOnly := GLogExtractFileName(ABaseName);
   Pattern := ABaseName + '_*' + AExtName;
 
   Files := TStringList.Create;
   try
     Files.Sorted := False;
-    if FindFirst(Pattern, faAnyFile, SR) = 0 then
+    if FindFirst({$IFDEF FPC}AnsiString(UTF8Encode(Pattern)){$ELSE}Pattern{$ENDIF}, faAnyFile, SR) = 0 then
     begin
       try
         repeat
           if (SR.Attr and faDirectory) = 0 then
           begin
-            FullCand := DirPath + SR.Name;
-            if (not SameFileName(FullCand, GConfig.FileName)) and
-               IsRotatedArchiveFileName(SR.Name, BaseFileOnly, AExtName) then
-              Files.Add(FullCand);
+            SrName := {$IFDEF FPC}UTF8ToString(RawByteString(SR.Name)){$ELSE}SR.Name{$ENDIF};
+            FullCand := DirPath + SrName;
+            if (not GLogSameFileName(FullCand, GConfig.FileName)) and
+               IsRotatedArchiveFileName(SrName, BaseFileOnly, AExtName) then
+              Files.Add({$IFDEF FPC}AnsiString(UTF8Encode(FullCand)){$ELSE}FullCand{$ENDIF});
           end;
         until FindNext(SR) <> 0;
       finally
@@ -1270,28 +1458,29 @@ end;
 
 function FindMaxRotateSeqForDay(const ABaseName, AExtName, ADayStr: string): Integer;
 var
-  BaseFileOnly, Prefix, Pattern, NameNoExt, SeqPart: string;
+  BaseFileOnly, Prefix, Pattern, NameNoExt, SeqPart, SrName: string;
   SR: TSearchRec;
   PrefixLen, SeqVal: Integer;
 begin
   Result := 0;
-  BaseFileOnly := ExtractFileName(ABaseName);
+  BaseFileOnly := GLogExtractFileName(ABaseName);
   Prefix := BaseFileOnly + '_' + ADayStr + '_';
   PrefixLen := Length(Prefix);
   Pattern := ABaseName + '_' + ADayStr + '_*' + AExtName;
-  if FindFirst(Pattern, faAnyFile, SR) = 0 then
+  if FindFirst({$IFDEF FPC}AnsiString(UTF8Encode(Pattern)){$ELSE}Pattern{$ENDIF}, faAnyFile, SR) = 0 then
   begin
     try
       repeat
         if (SR.Attr and faDirectory) = 0 then
         begin
-          if IsRotatedArchiveFileName(SR.Name, BaseFileOnly, AExtName) then
+          SrName := {$IFDEF FPC}UTF8ToString(RawByteString(SR.Name)){$ELSE}SR.Name{$ENDIF};
+          if IsRotatedArchiveFileName(SrName, BaseFileOnly, AExtName) then
           begin
-            NameNoExt := ChangeFileExt(SR.Name, '');
+            NameNoExt := GLogChangeFileExt(SrName, '');
             if Length(NameNoExt) > PrefixLen then
             begin
               SeqPart := Copy(NameNoExt, PrefixLen + 1, MaxInt);
-              SeqVal := StrToIntDef(SeqPart, 0);
+              SeqVal := StrToIntDef({$IFDEF FPC}AnsiString(SeqPart){$ELSE}SeqPart{$ENDIF}, 0);
               if SeqVal > Result then
                 Result := SeqVal;
             end;
@@ -1319,17 +1508,18 @@ begin
     Exit;
 
   CloseLogFile;
-  BaseName := ChangeFileExt(GConfig.FileName, '');
-  ExtName := ExtractFileExt(GConfig.FileName);
+  BaseName := GLogChangeFileExt(GConfig.FileName, '');
+  ExtName := GLogExtractFileExt(GConfig.FileName);
   DayStr := FormatDayStr(ARotDay);
   if GRotateSeq = 0 then
     GRotateSeq := FindMaxRotateSeqForDay(BaseName, ExtName, DayStr);
   repeat
     Inc(GRotateSeq);
     RotName := BaseName + '_' + DayStr + '_' + Format('%.3d', [GRotateSeq]) + ExtName;
-  until not FileExists(RotName);
+  until not GLogFileExists(RotName);
 
-  if RenameFile(GConfig.FileName, RotName) then
+  if RenameFile({$IFDEF FPC}AnsiString(UTF8Encode(GConfig.FileName)){$ELSE}GConfig.FileName{$ENDIF},
+                {$IFDEF FPC}AnsiString(UTF8Encode(RotName)){$ELSE}RotName{$ENDIF}) then
   begin
     GFileSize := 0;
     GLastFileDay := ANewDay;
@@ -1459,7 +1649,7 @@ begin
       if NowTick >= GNextFileCheckTick then
       begin
         GNextFileCheckTick := NowTick + 1000;
-        if not FileExists(GConfig.FileName) then
+        if not GLogFileExists(GConfig.FileName) then
         begin
           CloseLogFile;
           OpenLogFile(ADay);
@@ -1775,7 +1965,7 @@ begin
     begin
       SetLength(WarnStr, CTimeLen);
       Move(TimeBuf[0], WarnStr[1], CTimeLen);
-      WarnStr := WarnStr + RawByteString(' [WARN ] [GLogger] Dropped ' + IntToStr(DroppedNow) + ' log entries due to buffer limit' + #13#10);
+      WarnStr := WarnStr + RawByteString(' [WARN ] [GLogger] Dropped ' + string(IntToStr(DroppedNow)) + ' log entries due to buffer limit' + #13#10);
       if GEnableFile and (GFileMinLevel <= llWarn) then
         DeliverFileBytes(@WarnStr[1], Length(WarnStr), CurDay);
       if GEnableConsole and IsConsole and (GConsoleMinLevel <= llWarn) then
@@ -1784,6 +1974,14 @@ begin
   finally
     GWriteLock.Leave;
   end;
+end;
+
+procedure CopyLevelTag(ADest: PAnsiChar; ALevel: TGLogLevel); inline;
+var
+  I: Integer;
+begin
+  for I := 0 to CLevelTagLen - 1 do
+    ADest[I] := CLevelTags[ALevel][I];
 end;
 
 procedure LogInternal(ALevel: TGLogLevel; const AMsg: string; ATryStack: Boolean);
@@ -1804,7 +2002,7 @@ begin
   begin
     LineLen := CTimeLen;
     Move(TimeBuf[0], LineBuf[0], CTimeLen);
-    Move(CLevelTags[ALevel][0], LineBuf[LineLen], CLevelTagLen);
+    CopyLevelTag(@LineBuf[LineLen], ALevel);
     Inc(LineLen, CLevelTagLen);
     if Length(AMsg) > 0 then
       UseStack := StackAppendUtf8Ptr(@LineBuf[0], SizeOf(LineBuf) - 2, LineLen, PWideChar(Pointer(AMsg)), Length(AMsg))
@@ -1866,7 +2064,7 @@ begin
           begin
             Move(TimeBuf[0], GShards[Idx].Core.Buf[WriteOff], CTimeLen);
             Inc(WriteOff, CTimeLen);
-            Move(CLevelTags[ALevel][0], GShards[Idx].Core.Buf[WriteOff], CLevelTagLen);
+            CopyLevelTag(@GShards[Idx].Core.Buf[WriteOff], ALevel);
             Inc(WriteOff, CLevelTagLen);
             if Utf8Len > 0 then
             begin
@@ -2016,12 +2214,10 @@ begin
 end;
 
 class procedure TGLogger.Configure(const AConfig: TGLogConfig);
-{$IF DEFINED(DCC) AND DEFINED(GLOGGER_BACKEND_QUICKLOGGER)}
 var
+  EffectiveConfig: TGLogConfig;
   LogDir: string;
-{$IFEND}
 {$IFDEF GLOGGER_BACKEND_FAST}
-var
   NewCap, I: Integer;
   RequestedBytes: Int64;
   NewMin: TGLogLevel;
@@ -2038,6 +2234,15 @@ begin
 {$ELSE}
   if GFinalizing then
     Exit;
+
+  EffectiveConfig := AConfig;
+  if EffectiveConfig.FileName <> '' then
+  begin
+    EffectiveConfig.FileName := NormalizeLogPath(EffectiveConfig.FileName);
+    LogDir := GLogExtractFileDir(EffectiveConfig.FileName);
+    if EffectiveConfig.EnableFile and (LogDir <> '') and (not GLogDirectoryExists(LogDir)) then
+      GLogForceDirectories(LogDir);
+  end;
 
 {$IFDEF GLOGGER_BACKEND_FAST}
   if GWriteLock <> nil then
@@ -2069,7 +2274,7 @@ begin
         GClosed := False;
       end;
 
-      SameFile := SameFileName(GConfig.FileName, AConfig.FileName);
+      SameFile := GLogSameFileName(GConfig.FileName, EffectiveConfig.FileName);
       DrainQueue;
       CloseLogFile;
       if not SameFile then
@@ -2081,30 +2286,30 @@ begin
       GRotateCooldownUntilTick := 0;
       GFileSize := 0;
 
-      GConfig := AConfig;
-      GFlushIntervalMs := AConfig.FlushIntervalMs;
+      GConfig := EffectiveConfig;
+      GFlushIntervalMs := EffectiveConfig.FlushIntervalMs;
       if GFlushIntervalMs < 10 then
         GFlushIntervalMs := 10;
-      GEnableFile := AConfig.EnableFile and (AConfig.FileName <> '');
-      GEnableConsole := AConfig.EnableConsole;
-      GConsoleColors := AConfig.ConsoleColors;
-      GAutoFlush := AConfig.AutoFlush;
-      GTimeFormat := AConfig.TimeFormat;
-      GDropPolicy := AConfig.DropPolicy;
+      GEnableFile := EffectiveConfig.EnableFile and (EffectiveConfig.FileName <> '');
+      GEnableConsole := EffectiveConfig.EnableConsole;
+      GConsoleColors := EffectiveConfig.ConsoleColors;
+      GAutoFlush := EffectiveConfig.AutoFlush;
+      GTimeFormat := EffectiveConfig.TimeFormat;
+      GDropPolicy := EffectiveConfig.DropPolicy;
       GNextFileCheckTick := 0;
       InvalidateTimeCache;
 
-      if AConfig.FileMinLevel > AConfig.MinLevel then
-        GFileMinLevel := AConfig.FileMinLevel
+      if EffectiveConfig.FileMinLevel > EffectiveConfig.MinLevel then
+        GFileMinLevel := EffectiveConfig.FileMinLevel
       else
-        GFileMinLevel := AConfig.MinLevel;
+        GFileMinLevel := EffectiveConfig.MinLevel;
 
-      if AConfig.ConsoleMinLevel > AConfig.MinLevel then
-        GConsoleMinLevel := AConfig.ConsoleMinLevel
+      if EffectiveConfig.ConsoleMinLevel > EffectiveConfig.MinLevel then
+        GConsoleMinLevel := EffectiveConfig.ConsoleMinLevel
       else
-        GConsoleMinLevel := AConfig.MinLevel;
+        GConsoleMinLevel := EffectiveConfig.MinLevel;
 
-      NewMin := AConfig.MinLevel;
+      NewMin := EffectiveConfig.MinLevel;
       if GEnableFile and GEnableConsole then
       begin
         if GFileMinLevel < GConsoleMinLevel then
@@ -2118,11 +2323,11 @@ begin
         NewMin := GConsoleMinLevel;
 
       GMinLevel := NewMin;
-      GEnabled := AConfig.Enabled;
+      GEnabled := EffectiveConfig.Enabled;
 
-      if AConfig.BufferSizeKB > 0 then
+      if EffectiveConfig.BufferSizeKB > 0 then
       begin
-        RequestedBytes := Int64(AConfig.BufferSizeKB) * 1024;
+        RequestedBytes := Int64(EffectiveConfig.BufferSizeKB) * 1024;
         if RequestedBytes < 16384 then
           NewCap := 16384
         else if RequestedBytes > CMaxShardBytes then
@@ -2187,49 +2392,49 @@ begin
 {$ELSE}
   if GClosed then
     GClosed := False;
-  GConfig := AConfig;
-  GTimeFormat := AConfig.TimeFormat;
-  GDropPolicy := AConfig.DropPolicy;
-  GEnabled := AConfig.Enabled;
-  GMinLevel := AConfig.MinLevel;
-  if AConfig.EnableFile and (AConfig.FileMinLevel < GMinLevel) then
-    GMinLevel := AConfig.FileMinLevel;
-  if AConfig.EnableConsole and (AConfig.ConsoleMinLevel < GMinLevel) then
-    GMinLevel := AConfig.ConsoleMinLevel;
+  GConfig := EffectiveConfig;
+  GTimeFormat := EffectiveConfig.TimeFormat;
+  GDropPolicy := EffectiveConfig.DropPolicy;
+  GEnabled := EffectiveConfig.Enabled;
+  GMinLevel := EffectiveConfig.MinLevel;
+  if EffectiveConfig.EnableFile and (EffectiveConfig.FileMinLevel < GMinLevel) then
+    GMinLevel := EffectiveConfig.FileMinLevel;
+  if EffectiveConfig.EnableConsole and (EffectiveConfig.ConsoleMinLevel < GMinLevel) then
+    GMinLevel := EffectiveConfig.ConsoleMinLevel;
 {$ENDIF}
 
 {$IF DEFINED(DCC) AND DEFINED(GLOGGER_BACKEND_QUICKLOGGER)}
-  Quick.Logger.Logger.WaitForFlushBeforeExit := AConfig.WaitForFlushSeconds;
-  if AConfig.EnableFile and (AConfig.FileName <> '') then
+  Quick.Logger.Logger.WaitForFlushBeforeExit := EffectiveConfig.WaitForFlushSeconds;
+  if EffectiveConfig.EnableFile and (EffectiveConfig.FileName <> '') then
   begin
-    LogDir := ExtractFileDir(AConfig.FileName);
-    if AConfig.Enabled and (LogDir <> '') and (not DirectoryExists(LogDir)) then
-      ForceDirectories(LogDir);
+    LogDir := GLogExtractFileDir(EffectiveConfig.FileName);
+    if EffectiveConfig.Enabled and (LogDir <> '') and (not GLogDirectoryExists(LogDir)) then
+      GLogForceDirectories(LogDir);
     if not GQuickFileAdded then
     begin
       Quick.Logger.Logger.Providers.Add(GlobalLogFileProvider);
       GQuickFileAdded := True;
     end;
-    GlobalLogFileProvider.FileName := AConfig.FileName;
-    GlobalLogFileProvider.DailyRotate := AConfig.DailyRotate;
-    GlobalLogFileProvider.MaxFileSizeInMB := AConfig.MaxFileSizeMB;
-    GlobalLogFileProvider.AutoFlush := AConfig.AutoFlush;
-    GlobalLogFileProvider.LogLevel := MapQuickLevel(AConfig.FileMinLevel);
-    GlobalLogFileProvider.Enabled := AConfig.Enabled;
+    GlobalLogFileProvider.FileName := EffectiveConfig.FileName;
+    GlobalLogFileProvider.DailyRotate := EffectiveConfig.DailyRotate;
+    GlobalLogFileProvider.MaxFileSizeInMB := EffectiveConfig.MaxFileSizeMB;
+    GlobalLogFileProvider.AutoFlush := EffectiveConfig.AutoFlush;
+    GlobalLogFileProvider.LogLevel := MapQuickLevel(EffectiveConfig.FileMinLevel);
+    GlobalLogFileProvider.Enabled := EffectiveConfig.Enabled;
   end
   else if GQuickFileAdded then
     GlobalLogFileProvider.Enabled := False;
 
-  if AConfig.EnableConsole then
+  if EffectiveConfig.EnableConsole then
   begin
     if not GQuickConsoleAdded then
     begin
       Quick.Logger.Logger.Providers.Add(GlobalLogConsoleProvider);
       GQuickConsoleAdded := True;
     end;
-    GlobalLogConsoleProvider.LogLevel := MapQuickLevel(AConfig.ConsoleMinLevel);
-    GlobalLogConsoleProvider.ShowEventColors := AConfig.ConsoleColors;
-    GlobalLogConsoleProvider.Enabled := AConfig.Enabled;
+    GlobalLogConsoleProvider.LogLevel := MapQuickLevel(EffectiveConfig.ConsoleMinLevel);
+    GlobalLogConsoleProvider.ShowEventColors := EffectiveConfig.ConsoleColors;
+    GlobalLogConsoleProvider.Enabled := EffectiveConfig.Enabled;
   end
   else if GQuickConsoleAdded then
     GlobalLogConsoleProvider.Enabled := False;
@@ -2250,7 +2455,7 @@ begin
 {$ELSE}
   Cfg := TGLogConfig.Default;
   Cfg.Enabled := AEnabled;
-  Cfg.FileName := ALogFileName;
+  Cfg.FileName := NormalizeLogPath(ALogFileName);
   Cfg.EnableFile := ALogFileName <> '';
   Cfg.EnableConsole := AEnableConsole;
   Cfg.DailyRotate := ADailyRotate;
@@ -2689,7 +2894,7 @@ begin
   if GShardsReady then
   begin
     LineLen := CTimeLen;
-    Move(CLevelTags[ALevel][0], LineBuf[LineLen], CLevelTagLen);
+    CopyLevelTag(@LineBuf[LineLen], ALevel);
     Inc(LineLen, CLevelTagLen);
 
     if TryFastFormatToStack(@LineBuf[0], SizeOf(LineBuf) - 2, LineLen, AFmt, AArgs) then

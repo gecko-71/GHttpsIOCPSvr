@@ -26,8 +26,17 @@ unit GTerm.UserConfig;
 interface
 
 uses
-  Winapi.Windows, System.SysUtils, System.Classes, System.JSON, System.Hash, System.StrUtils,
+{$IFDEF MSWINDOWS}
+  Winapi.Windows,
+{$ENDIF}
+{$IFDEF FPC}
+  SysUtils, Classes, system.json, system.hash, StrUtils,
+  Generics.Collections, SyncObjs,
+{$ELSE}
+  System.SysUtils, System.Classes, System.JSON, System.Hash, System.StrUtils,
   System.Generics.Collections, System.SyncObjs,
+{$ENDIF}
+  GPlatformCompat,
   GLogger;
 
 type
@@ -89,6 +98,7 @@ type
 
 implementation
 
+{$IFDEF MSWINDOWS}
 const
   BCRYPT_USE_SYSTEM_PREFERRED_RNG = $00000002;
   BCRYPT_ALG_HANDLE_HMAC_FLAG = $00000008;
@@ -120,6 +130,11 @@ function BCryptDeriveKeyPBKDF2(
   pbDerivedKey: PByte;
   cbDerivedKey: ULONG;
   dwFlags: ULONG): LongInt; stdcall; external 'bcrypt.dll';
+{$ELSE}
+function PKCS5_PBKDF2_HMAC(const pass: PAnsiChar; passlen: Integer; const salt: PByte; saltlen: Integer; iter: Integer; digest: Pointer; keylen: Integer; out_key: PByte): Integer; cdecl; external 'libcrypto.so.3';
+function EVP_sha256: Pointer; cdecl; external 'libcrypto.so.3';
+function RAND_bytes(buf: PByte; num: Integer): Integer; cdecl; external 'libcrypto.so.3';
+{$ENDIF}
 
 function TUserEntry.HasApp(const AAppId: string): Boolean;
 var
@@ -223,11 +238,19 @@ var
   SaltBytes: array[0..15] of Byte;
   I: Integer;
 begin
+{$IFDEF MSWINDOWS}
   if BCryptGenRandom(0, @SaltBytes[0], Length(SaltBytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) <> 0 then
   begin
     for I := 0 to High(SaltBytes) do
       SaltBytes[I] := Random(256);
   end;
+{$ELSE}
+  if RAND_bytes(@SaltBytes[0], Length(SaltBytes)) <> 1 then
+  begin
+    for I := 0 to High(SaltBytes) do
+      SaltBytes[I] := Random(256);
+  end;
+{$ENDIF}
   Result := '';
   for I := 0 to High(SaltBytes) do
     Result := Result + IntToHex(SaltBytes[I], 2).ToLower;
@@ -235,16 +258,19 @@ end;
 
 class function TGTermUserConfig.DerivePBKDF2(const APassword, ASalt: string; const AIterations: UInt64): string;
 var
+{$IFDEF MSWINDOWS}
   hAlg: THandle;
+  pPass, pSalt: PByte;
+{$ENDIF}
   PassBytes, SaltBytes: TBytes;
   DerivedBytes: array[0..31] of Byte;
   I: Integer;
-  pPass, pSalt: PByte;
 begin
   Result := '';
   PassBytes := TEncoding.UTF8.GetBytes(APassword);
   SaltBytes := TEncoding.UTF8.GetBytes(ASalt);
   FillChar(DerivedBytes[0], Length(DerivedBytes), 0);
+{$IFDEF MSWINDOWS}
   if BCryptOpenAlgorithmProvider(hAlg, BCRYPT_SHA256_ALGORITHM, nil, BCRYPT_ALG_HANDLE_HMAC_FLAG) = 0 then
   begin
     try
@@ -263,6 +289,16 @@ begin
       BCryptCloseAlgorithmProvider(hAlg, 0);
     end;
   end;
+{$ELSE}
+  if Length(PassBytes) > 0 then
+  begin
+    if PKCS5_PBKDF2_HMAC(PAnsiChar(@PassBytes[0]), Length(PassBytes), @SaltBytes[0], Length(SaltBytes), AIterations, EVP_sha256, 32, @DerivedBytes[0]) <> 0 then
+    begin
+      for I := 0 to High(DerivedBytes) do
+        Result := Result + IntToHex(DerivedBytes[I], 2).ToLower;
+    end;
+  end;
+{$ENDIF}
   if Result <> '' then
     Result := Format('PBKDF2$%d$%s', [AIterations, Result]);
 end;
@@ -279,6 +315,9 @@ var
   I, J: Integer;
   LocalUsers: TArray<TUserEntry>;
   NewWriteTime: TDateTime;
+  EncNoBom: TEncoding;
+  Saved: Boolean;
+  Retry: Integer;
 begin
   FLock.Enter;
   try
@@ -335,10 +374,14 @@ begin
     with TStringList.Create do
     try
       Text := Root.Format(2);
-      var EncNoBom := TUTF8Encoding.Create(False);
+{$IFDEF FPC}
+      EncNoBom := TEncoding.UTF8;
+{$ELSE}
+      EncNoBom := TUTF8Encoding.Create(False);
+{$ENDIF}
       try
-        var Saved := False;
-        for var Retry := 1 to 5 do
+        Saved := False;
+        for Retry := 1 to 5 do
         begin
           try
             SaveToFile(APath, EncNoBom);
@@ -361,7 +404,9 @@ begin
           end;
         end;
       finally
+{$IFNDEF FPC}
         EncNoBom.Free;
+{$ENDIF}
       end;
     finally
       Free;
@@ -383,6 +428,7 @@ var
   GrantsObj: TJSONObject;
   ReadArr, WriteArr: TJSONArray;
   NewUsers: TArray<TUserEntry>;
+  PlainPass: string;
 begin
   Result := False;
 
@@ -413,7 +459,7 @@ begin
         Entry.PasswordHash := UserObj.GetValue<string>('password_hash', '');
       if Entry.PasswordHash = '' then
       begin
-        var PlainPass: string := UserObj.GetValue<string>('password', '');
+        PlainPass := UserObj.GetValue<string>('password', '');
         if PlainPass <> '' then
         begin
           if Entry.Salt = '' then
@@ -581,7 +627,7 @@ begin
   ShouldReload := False;
   FLock.Enter;
   try
-    FLastCheckTick := GetTickCount64;
+    FLastCheckTick := GGetTickCount64;
     if FileExists(FConfigPath) then
     begin
       if FileAge(FConfigPath, CurrTime) and (CurrTime <> FLastWriteTime) then
@@ -729,6 +775,7 @@ function TGTermUserConfig.FindUserByCert(const ACertIdentifier: string; out AUse
 var
   I: Integer;
   CleanId, CertFile, CertBase: string;
+  SingleCert, CleanSingle: string;
 begin
   CheckReload;
   CleanId := Trim(ACertIdentifier);
@@ -742,9 +789,9 @@ begin
       CertFile := Trim(FUsers[I].ClientCertificate);
       if CertFile <> '' then
       begin
-        for var SingleCert in CertFile.Split([';', ',']) do
+        for SingleCert in CertFile.Split([';', ',']) do
         begin
-          var CleanSingle := Trim(SingleCert);
+          CleanSingle := Trim(SingleCert);
           if CleanSingle = '' then Continue;
           if SameText(CleanSingle, CleanId) or SameText(ExtractFileName(CleanSingle), ExtractFileName(CleanId)) then
           begin

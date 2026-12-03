@@ -24,6 +24,8 @@
 
 unit LsQpack.Types;
 
+{$I GPlatform.inc}
+
 interface
 
 const

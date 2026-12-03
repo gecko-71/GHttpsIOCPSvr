@@ -24,20 +24,32 @@
 
 unit WinApiAdditions;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
-   GLogger, Winapi.Windows, Winapi.Winsock2,
-   GRequest,
-   GResponse,
-   System.Classes,
-   System.SysUtils;
+  GLogger,
+{$IFDEF MSWINDOWS}
+  Winapi.Windows, Winapi.Winsock2,
+{$ENDIF}
+  GPlatformCompat,
+  GRequest,
+  GResponse,
+{$IFDEF FPC}
+  Classes,
+  SysUtils;
+{$ELSE}
+  System.Classes,
+  System.SysUtils;
+{$ENDIF}
 
 const
   DEFAULT_RECEIVE_CHUNK_SIZE = 8192;
   MAX_SSL_TOKEN_SIZE = 16384 + 512;
 
 type
+{$IFDEF MSWINDOWS}
   PTimeStamp = ^TTimeStamp;
   TTimeStamp = record
     LowPart: DWORD;
@@ -56,6 +68,7 @@ type
   PCredHandle = ^TCredHandle;
   TCtxtHandle = TSecHandle;
   PCtxtHandle = ^TCtxtHandle;
+{$ENDIF}
 
   TOperationType = (otAccept,
                     otRead,
@@ -72,29 +85,35 @@ type
 
   POverlappedEx = ^TOverlappedEx;
   TOverlappedEx = record
+{$IFDEF MSWINDOWS}
     Overlapped: TOverlapped;
+{$ENDIF}
     OpType: TOperationType;
-    Socket: TSocket;
+    Socket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF};
     Buffer: array[0..DEFAULT_RECEIVE_CHUNK_SIZE-1] of Byte;
     ClientReceiveBuffer: TBytes;
-    BytesTransferred: DWORD;
-    ClientSocket: TSocket;
+    BytesTransferred: {$IFDEF MSWINDOWS}DWORD{$ELSE}Cardinal{$ENDIF};
+    ClientSocket: {$IFDEF MSWINDOWS}TSocket{$ELSE}TGSocket{$ENDIF};
+{$IFDEF MSWINDOWS}
     SSLContext: TCtxtHandle;
+{$ENDIF}
     SSLContextValid: Boolean;
     OpenSSLHandle: Pointer;
     OpenSSLRBio: Pointer;
     OpenSSLWBio: Pointer;
     SSLLockPtr: POverlappedEx;
     SSLContextBorrowed: Boolean;
+{$IFDEF MSWINDOWS}
     SSLLock: _RTL_SRWLOCK;
-    SSLStreamHeaderSize: DWORD;
-    SSLStreamTrailerSize: DWORD;
-    SSLStreamMaxMessage: DWORD;
+{$ENDIF}
+    SSLStreamHeaderSize: {$IFDEF MSWINDOWS}DWORD{$ELSE}Cardinal{$ENDIF};
+    SSLStreamTrailerSize: {$IFDEF MSWINDOWS}DWORD{$ELSE}Cardinal{$ENDIF};
+    SSLStreamMaxMessage: {$IFDEF MSWINDOWS}DWORD{$ELSE}Cardinal{$ENDIF};
     SSLStreamSizesValid: Boolean;
     SSLHandshakeStep: Integer;
     SSLNeedsMoreData: Boolean;
     SSLOutputBuffer: array[0..36863] of Byte;
-    SSLOutputSize: DWORD;
+    SSLOutputSize: {$IFDEF MSWINDOWS}DWORD{$ELSE}Cardinal{$ENDIF};
     Request: TRequest;
     Response: TResponse;
     CachedResponse: TResponse;
@@ -105,7 +124,7 @@ type
     SkipIOCP: Boolean;
     AllowInlineRecv: Boolean;
     InlineRecvReady: Boolean;
-    InlineSyncBytes: DWORD;
+    InlineSyncBytes: {$IFDEF MSWINDOWS}DWORD{$ELSE}Cardinal{$ENDIF};
     ListenerPort: Word;
     WebSocketSession: TObject;
     WebSocketState: Integer;
@@ -114,8 +133,12 @@ type
     ALPNProtocol: array[0..31] of AnsiChar;
     ClientIP: array[0..45] of AnsiChar;
     ClientCertInfo: TGClientCertInfo;
+{$IFDEF LINUX}
+    ConnectionRef: Pointer;
+{$ENDIF}
   end;
 
+{$IFDEF MSWINDOWS}
   TOverlappedEntry = record
     lpCompletionKey: ULONG_PTR;
     lpOverlapped: POverlapped;
@@ -123,9 +146,11 @@ type
     dwNumberOfBytesTransferred: DWORD;
   end;
   POverlappedEntry = ^TOverlappedEntry;
+{$ENDIF}
 
   TOverlappedTlsCleanupProc = procedure(var OverlappedEx: TOverlappedEx);
 
+{$IFDEF MSWINDOWS}
 function GetQueuedCompletionStatusEx(
   CompletionPort: THandle;
   lpCompletionPortEntries: POverlappedEntry;
@@ -134,6 +159,7 @@ function GetQueuedCompletionStatusEx(
   dwMilliseconds: DWORD;
   fAlertable: BOOL
 ): BOOL; stdcall; external 'kernel32.dll';
+{$ENDIF}
 
 function FastRawBytesEquals(P1, P2: PByte; Len: Integer): Boolean;
 function FastRawPathEquals(const APathRaw: RawByteString; APtr: PByte; ALen: Integer): Boolean; inline;
@@ -147,16 +173,19 @@ var
 
 
 const
+{$IFDEF MSWINDOWS}
   SO_UPDATE_ACCEPT_CONTEXT = $700B;
   ASC_REQ_SESSION_TICKET = $00000040;
   ASC_REQ_MUTUAL_AUTH = $00000002;
   FILE_SKIP_COMPLETION_PORT_ON_SUCCESS = $01;
+{$ENDIF}
   OVERLAPPED_EX_MAGIC = $47485454;
 
   WORKER_THREAD_COUNT = 48;
 
   DEFAULT_REQUEST_TIMEOUT = 30;
 
+{$IFDEF MSWINDOWS}
   SECBUFFER_VERSION = 0;
   SCHANNEL_CRED_VERSION = 4;
   SCH_CREDENTIALS_VERSION = 5;
@@ -404,6 +433,7 @@ function DeleteSecurityContext(phContext: PCtxtHandle): SECURITY_STATUS; stdcall
 
 function FreeCredentialsHandle(phCredential: PCredHandle): SECURITY_STATUS; stdcall;
   external 'secur32.dll';
+{$ENDIF}
 
 function ComapreCAS_OpType(var AOpType: TOperationType; ANewValue, AComparand: TOperationType): Boolean;
 
@@ -413,6 +443,7 @@ const
   DEFAULT_MAX_REQUEST_SIZE = 10485760;
   DEFAULT_MAX_RESPONSE_SIZE = 104857600;
   DEFAULT_CHUNK_SIZE = 65536;
+{$IFDEF MSWINDOWS}
   CERT_STORE_PROV_SYSTEM = 10;
   CERT_SYSTEM_STORE_CURRENT_USER = $00010000;
   CERT_SYSTEM_STORE_LOCAL_MACHINE = $00020000;
@@ -562,6 +593,7 @@ function IsSSLErrorRecoverable(Status: SECURITY_STATUS): Boolean;
 
 function FreeContextBuffer(pvContextBuffer: Pointer): SECURITY_STATUS; stdcall;
 procedure SafeFreeSSLBuffer(var Buffer: Pointer);
+{$ENDIF}
 procedure AppendBytesToFile(const FileName: string; const Data: TBytes);
 
 function GetPrimaryIPv4Address: string;
@@ -571,17 +603,25 @@ function TlsProviderToString(AProvider: TTlsProvider): string;
 function GetConfiguredTlsCertFile: string;
 function GetConfiguredTlsKeyFile: string;
 function ResolveOpenSslCertAndKeyFiles(const AStoreName, ASubjectName: string; var ACertFile, AKeyFile: string): Boolean;
+{$IFDEF MSWINDOWS}
 function PFXImportCertStore(pPFX: PCRYPT_DATA_BLOB; szPassword: LPCWSTR; dwFlags: DWORD): HCERTSTORE; stdcall;
   external 'crypt32.dll';
 function SetFileCompletionNotificationModes(FileHandle: THandle; Flags: Byte): BOOL; stdcall; external 'kernel32.dll';
+{$ENDIF}
 
 implementation
 
-uses System.SyncObjs, System.IOUtils;
+uses
+{$IFDEF FPC}
+  SyncObjs, System.IOUtils;
+{$ELSE}
+  System.SyncObjs, System.IOUtils;
+{$ENDIF}
 
 var
   GAppendFileLock: TCriticalSection = nil;
 
+{$IFDEF MSWINDOWS}
 function FreeContextBuffer(pvContextBuffer: Pointer): SECURITY_STATUS; stdcall;
   external 'secur32.dll';
 
@@ -712,16 +752,26 @@ begin
       Result := False;
   end;
 end;
+{$ENDIF}
 
 function ComapreCAS_OpType(var AOpType: TOperationType; ANewValue, AComparand: TOperationType): Boolean;
+type
+  TPtrIntUnion = record
+    case Boolean of
+      False: (Ptr: Pointer;);
+      True: (Addr: NativeUInt;);
+  end;
 var
+  U: TPtrIntUnion;
   AlignedPtr: PInteger;
   OldIntValue, NewIntValue: Integer;
   ByteOffset, ShiftAmount: Cardinal;
   Mask: Integer;
 begin
-  AlignedPtr := PInteger(NativeUInt(@AOpType) and not 3);
-  ByteOffset := NativeUInt(@AOpType) mod 4;
+  U.Ptr := @AOpType;
+  ByteOffset := U.Addr and 3;
+  U.Addr := U.Addr and (not NativeUInt(3));
+  AlignedPtr := PInteger(U.Ptr);
   ShiftAmount := ByteOffset * 8;
   Mask := not ($FF shl ShiftAmount);
   repeat
@@ -740,10 +790,10 @@ begin
   if Assigned(GAppendFileLock) then
     GAppendFileLock.Enter;
   try
-    if FileExists(FileName) then
-      FileStream := TFileStream.Create(FileName, fmOpenReadWrite or fmShareDenyNone)
+    if GFileExists(FileName) then
+      FileStream := TFileStream.Create({$IFDEF FPC}AnsiString(UTF8Encode(FileName)){$ELSE}FileName{$ENDIF}, fmOpenReadWrite or fmShareDenyNone)
     else
-      FileStream := TFileStream.Create(FileName, fmCreate or fmShareDenyNone);
+      FileStream := TFileStream.Create({$IFDEF FPC}AnsiString(UTF8Encode(FileName)){$ELSE}FileName{$ENDIF}, fmCreate or fmShareDenyNone);
 
     try
       FileStream.Seek(0, soEnd);
@@ -761,6 +811,7 @@ end;
 
 
 function GetPrimaryIPv4Address: string;
+{$IFDEF MSWINDOWS}
 var
   WSAData: TWSAData;
   NeedCleanup: Boolean;
@@ -814,6 +865,11 @@ begin
   if NeedCleanup then
     WSACleanup;
 end;
+{$ELSE}
+begin
+  Result := GGetPrimaryIPv4Address;
+end;
+{$ENDIF}
 
 function ParseTlsProviderOption(const AValue: string; ADefault: TTlsProvider): TTlsProvider;
 var
@@ -844,7 +900,7 @@ begin
   Idx := 1;
   while Idx <= ParamCount do
   begin
-    Arg := Trim(ParamStr(Idx));
+    Arg := Trim(GParamStr(Idx));
     LowArg := LowerCase(Arg);
     if (LowArg = '--tpopenssl') or (LowArg = '-tpopenssl') or
        (LowArg = '--openssl') or (LowArg = '-openssl') then
@@ -856,7 +912,7 @@ begin
     begin
       if Idx + 1 <= ParamCount then
       begin
-        Result := ParseTlsProviderOption(ParamStr(Idx + 1), Result);
+        Result := ParseTlsProviderOption(GParamStr(Idx + 1), Result);
         Inc(Idx);
       end;
     end
@@ -896,7 +952,7 @@ begin
   Idx := 1;
   while Idx <= ParamCount do
   begin
-    Arg := Trim(ParamStr(Idx));
+    Arg := Trim(GParamStr(Idx));
     LowArg := LowerCase(Arg);
     for FlagName in AFlags do
     begin
@@ -905,7 +961,7 @@ begin
       begin
         if Idx + 1 <= ParamCount then
         begin
-          Result := Trim(ParamStr(Idx + 1));
+          Result := Trim(GParamStr(Idx + 1));
           Inc(Idx);
         end;
       end
@@ -922,7 +978,7 @@ var
   CliVal: string;
 begin
   Result := Trim(GetEnvironmentVariable('GHTTPS_TLS_CERT_FILE'));
-  CliVal := GetCliOptionByFlags(['--cert', '-cert', '--tls-cert', '-tls-cert']);
+  CliVal := GetCliOptionByFlags(['--cert', '-cert', '--tls-cert', '-tls-cert', '-tlscert', '--tlscert']);
   if CliVal <> '' then
     Result := CliVal;
 end;
@@ -932,7 +988,7 @@ var
   CliVal: string;
 begin
   Result := Trim(GetEnvironmentVariable('GHTTPS_TLS_KEY_FILE'));
-  CliVal := GetCliOptionByFlags(['--key', '-key', '--tls-key', '-tls-key']);
+  CliVal := GetCliOptionByFlags(['--key', '-key', '--tls-key', '-tls-key', '-tlskey', '--tlskey']);
   if CliVal <> '' then
     Result := CliVal;
 end;
@@ -965,20 +1021,20 @@ begin
   Result := '';
   if APathText = '' then
     Exit;
-  if TPath.IsPathRooted(APathText) then
+  if {$IFDEF MSWINDOWS}TPath.IsPathRooted(APathText){$ELSE}(APathText[1] = '/'){$ENDIF} then
   begin
-    if FileExists(APathText) then
-      Result := TPath.GetFullPath(APathText);
+    if GFileExists(APathText) then
+      Result := GGetFullPath(APathText);
     Exit;
   end;
-  Candidate := TPath.Combine(GetCurrentDir, APathText);
-  if FileExists(Candidate) then
-    Exit(TPath.GetFullPath(Candidate));
+  Candidate := GPathCombine(GGetCurrentDir, APathText);
+  if GFileExists(Candidate) then
+    Exit(GGetFullPath(Candidate));
   if AExeDir <> '' then
   begin
-    Candidate := TPath.Combine(AExeDir, APathText);
-    if FileExists(Candidate) then
-      Exit(TPath.GetFullPath(Candidate));
+    Candidate := GPathCombine(AExeDir, APathText);
+    if GFileExists(Candidate) then
+      Exit(GGetFullPath(Candidate));
   end;
 end;
 
@@ -990,12 +1046,12 @@ begin
   Result := False;
   if ADirPath = '' then
     Exit;
-  CandCert := TPath.Combine(ADirPath, ACertName);
-  CandKey := TPath.Combine(ADirPath, AKeyName);
-  if FileExists(CandCert) and FileExists(CandKey) then
+  CandCert := GPathCombine(ADirPath, ACertName);
+  CandKey := GPathCombine(ADirPath, AKeyName);
+  if GFileExists(CandCert) and GFileExists(CandKey) then
   begin
-    ACertFile := TPath.GetFullPath(CandCert);
-    AKeyFile := TPath.GetFullPath(CandKey);
+    ACertFile := GGetFullPath(CandCert);
+    AKeyFile := GGetFullPath(CandKey);
     Result := True;
   end;
 end;
@@ -1014,8 +1070,8 @@ var
   I: Integer;
 begin
   Result := False;
-  ExeDir := ExcludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
-  CurDir := ExcludeTrailingPathDelimiter(GetCurrentDir);
+  ExeDir := ExcludeTrailingPathDelimiter(GExtractFilePath(GParamStr(0)));
+  CurDir := ExcludeTrailingPathDelimiter(GGetCurrentDir);
 
   if ACertFile = '' then
     ACertFile := GetConfiguredTlsCertFile;
@@ -1038,16 +1094,16 @@ begin
   end;
 
   IsDefaultStore := (AStoreName = '') or
-                    SameText(AStoreName, 'GHttpsIOCPSvr') or
-                    SameText(AStoreName, 'My') or
-                    SameText(AStoreName, 'GMcpSvr');
+                    GSameTextASCII(AStoreName, 'GHttpsIOCPSvr') or
+                    GSameTextASCII(AStoreName, 'My') or
+                    GSameTextASCII(AStoreName, 'GMcpSvr');
 
   if not IsDefaultStore then
   begin
     if ExeDir <> '' then
     begin
-      StoreDirExe := TPath.Combine(TPath.Combine(ExeDir, 'certs'), AStoreName);
-      if (ASubjectName <> '') and (not SameText(ASubjectName, 'localhost')) then
+      StoreDirExe := GPathCombine(GPathCombine(ExeDir, 'certs'), AStoreName);
+      if (ASubjectName <> '') and (not GSameTextASCII(ASubjectName, 'localhost')) then
       begin
         if TryCertKeyPairInDir(StoreDirExe, ASubjectName + '.crt', ASubjectName + '.key', ACertFile, AKeyFile) then
           Exit(True);
@@ -1057,8 +1113,8 @@ begin
     end
     else if CurDir <> '' then
     begin
-      StoreDirCur := TPath.Combine(TPath.Combine(CurDir, 'certs'), AStoreName);
-      if (ASubjectName <> '') and (not SameText(ASubjectName, 'localhost')) then
+      StoreDirCur := GPathCombine(GPathCombine(CurDir, 'certs'), AStoreName);
+      if (ASubjectName <> '') and (not GSameTextASCII(ASubjectName, 'localhost')) then
       begin
         if TryCertKeyPairInDir(StoreDirCur, ASubjectName + '.crt', ASubjectName + '.key', ACertFile, AKeyFile) then
           Exit(True);
@@ -1070,22 +1126,22 @@ begin
   end;
 
   IsStandardSubject := (ASubjectName = '') or
-                       SameText(ASubjectName, 'localhost') or
-                       SameText(ASubjectName, '::1') or
+                       GSameTextASCII(ASubjectName, 'localhost') or
+                       GSameTextASCII(ASubjectName, '::1') or
                        IsIpv4AddressText(ASubjectName);
 
   if not IsStandardSubject then
   begin
     if ExeDir <> '' then
     begin
-      if TryCertKeyPairInDir(TPath.Combine(ExeDir, 'certs'), ASubjectName + '.crt', ASubjectName + '.key', ACertFile, AKeyFile) then
+      if TryCertKeyPairInDir(GPathCombine(ExeDir, 'certs'), ASubjectName + '.crt', ASubjectName + '.key', ACertFile, AKeyFile) then
         Exit(True);
       if TryCertKeyPairInDir(ExeDir, ASubjectName + '.crt', ASubjectName + '.key', ACertFile, AKeyFile) then
         Exit(True);
     end
     else if CurDir <> '' then
     begin
-      if TryCertKeyPairInDir(TPath.Combine(CurDir, 'certs'), ASubjectName + '.crt', ASubjectName + '.key', ACertFile, AKeyFile) then
+      if TryCertKeyPairInDir(GPathCombine(CurDir, 'certs'), ASubjectName + '.crt', ASubjectName + '.key', ACertFile, AKeyFile) then
         Exit(True);
       if TryCertKeyPairInDir(CurDir, ASubjectName + '.crt', ASubjectName + '.key', ACertFile, AKeyFile) then
         Exit(True);
@@ -1093,18 +1149,18 @@ begin
     Exit(False);
   end;
 
-  if SameText(AStoreName, 'GMcpSvr') then
+  if GSameTextASCII(AStoreName, 'GMcpSvr') then
   begin
     if ExeDir <> '' then
     begin
-      if TryCertKeyPairInDir(TPath.Combine(ExeDir, 'certs'), 'mcp_server.crt', 'mcp_server.key', ACertFile, AKeyFile) then
+      if TryCertKeyPairInDir(GPathCombine(ExeDir, 'certs'), 'mcp_server.crt', 'mcp_server.key', ACertFile, AKeyFile) then
         Exit(True);
       if TryCertKeyPairInDir(ExeDir, 'mcp_server.crt', 'mcp_server.key', ACertFile, AKeyFile) then
         Exit(True);
     end
     else if CurDir <> '' then
     begin
-      if TryCertKeyPairInDir(TPath.Combine(CurDir, 'certs'), 'mcp_server.crt', 'mcp_server.key', ACertFile, AKeyFile) then
+      if TryCertKeyPairInDir(GPathCombine(CurDir, 'certs'), 'mcp_server.crt', 'mcp_server.key', ACertFile, AKeyFile) then
         Exit(True);
       if TryCertKeyPairInDir(CurDir, 'mcp_server.crt', 'mcp_server.key', ACertFile, AKeyFile) then
         Exit(True);
@@ -1113,10 +1169,10 @@ begin
 
   if ExeDir <> '' then
   begin
-    CandDirs[0] := TPath.Combine(ExeDir, 'certs');
+    CandDirs[0] := GPathCombine(ExeDir, 'certs');
     CandDirs[1] := ExeDir;
-    CandDirs[2] := TPath.Combine(ExeDir, 'cercts_server');
-    CandDirs[3] := TPath.Combine(ExeDir, 'server_certificates');
+    CandDirs[2] := GPathCombine(ExeDir, 'cercts_server');
+    CandDirs[3] := GPathCombine(ExeDir, 'server_certificates');
     for I := 0 to 3 do
     begin
       if TryCertKeyPairInDir(CandDirs[I], 'server.crt', 'server.key', ACertFile, AKeyFile) then
@@ -1127,7 +1183,7 @@ begin
   end
   else if CurDir <> '' then
   begin
-    if TryCertKeyPairInDir(TPath.Combine(CurDir, 'certs'), 'server.crt', 'server.key', ACertFile, AKeyFile) then
+    if TryCertKeyPairInDir(GPathCombine(CurDir, 'certs'), 'server.crt', 'server.key', ACertFile, AKeyFile) then
       Exit(True);
     if TryCertKeyPairInDir(CurDir, 'server.crt', 'server.key', ACertFile, AKeyFile) then
       Exit(True);

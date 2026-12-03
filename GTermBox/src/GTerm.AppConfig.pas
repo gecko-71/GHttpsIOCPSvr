@@ -26,8 +26,17 @@ unit GTerm.AppConfig;
 interface
 
 uses
-  Winapi.Windows, System.SysUtils, System.Classes, System.JSON, System.IOUtils,
+{$IFDEF MSWINDOWS}
+  Winapi.Windows,
+{$ENDIF}
+{$IFDEF FPC}
+  SysUtils, Classes, system.json, system.ioutils,
+  Generics.Collections, SyncObjs,
+{$ELSE}
+  System.SysUtils, System.Classes, System.JSON, System.IOUtils,
   System.Generics.Collections, System.SyncObjs,
+{$ENDIF}
+  GPlatformCompat,
   GLogger, GTerm.Types;
 
 type
@@ -124,7 +133,7 @@ begin
   ShouldReload := False;
   FLock.Enter;
   try
-    FLastCheckTick := GetTickCount64;
+    FLastCheckTick := GGetTickCount64;
     if FileExists(FConfigPath) then
     begin
       if FileAge(FConfigPath, CurrTime) and (CurrTime <> FLastWriteTime) then
@@ -147,6 +156,7 @@ var
   EnvArr: TJSONArray;
   ArgsArr: TJSONArray;
   JsonVal: TJSONValue;
+  DirArr, DirWArr, RolesArr: TJSONArray;
   Entry: TAppEntry;
   I, J: Integer;
   NewApps: TArray<TAppEntry>;
@@ -200,7 +210,7 @@ begin
         JsonVal := AppObj.FindValue('allowedDirs');
         if (JsonVal <> nil) and (JsonVal is TJSONArray) then
         begin
-          var DirArr := TJSONArray(JsonVal);
+          DirArr := TJSONArray(JsonVal);
           SetLength(Entry.AllowedDirsRead, DirArr.Count);
           for J := 0 to DirArr.Count - 1 do
             Entry.AllowedDirsRead[J] := DirArr.Items[J].Value;
@@ -211,7 +221,7 @@ begin
         JsonVal := AppObj.FindValue('allowedDirsWrite');
         if (JsonVal <> nil) and (JsonVal is TJSONArray) then
         begin
-          var DirWArr := TJSONArray(JsonVal);
+          DirWArr := TJSONArray(JsonVal);
           SetLength(Entry.AllowedDirsWrite, DirWArr.Count);
           for J := 0 to DirWArr.Count - 1 do
             Entry.AllowedDirsWrite[J] := DirWArr.Items[J].Value;
@@ -222,7 +232,7 @@ begin
         JsonVal := AppObj.FindValue('roles');
         if (JsonVal <> nil) and (JsonVal is TJSONArray) then
         begin
-          var RolesArr := TJSONArray(JsonVal);
+          RolesArr := TJSONArray(JsonVal);
           SetLength(Entry.Roles, RolesArr.Count);
           for J := 0 to RolesArr.Count - 1 do
             Entry.Roles[J] := RolesArr.Items[J].Value;
@@ -417,7 +427,11 @@ begin
   if not TDirectory.Exists(ADstDir) then
     TDirectory.CreateDirectory(ADstDir);
 
+{$IFDEF FPC}
+  if FindFirst(IncludeTrailingPathDelimiter(ASrcDir) + '*', faAnyFile, SearchRec) = 0 then
+{$ELSE}
   if FindFirst(TPath.Combine(ASrcDir, '*'), faAnyFile, SearchRec) = 0 then
+{$ENDIF}
   begin
     try
       repeat
@@ -431,7 +445,7 @@ begin
           begin
             if not FileExists(DstItem) then
             begin
-              CopyFileW(PChar(SrcItem), PChar(DstItem), False);
+              TFile.Copy(SrcItem, DstItem, True);
             end;
           end;
         end;
@@ -451,8 +465,11 @@ var
   Arg: string;
   ArgsStr: string;
   ActualSandbox: string;
-  //MasterAppDir: string;
-  //SandboxAppDir: string;
+  ResolvedPath: string;
+  LocalPyDir: string;
+  HostPyExe: string;
+  HostAppPy: string;
+  EscArg: string;
 begin
   ExeDir := ExtractFilePath(ParamStr(0));
 
@@ -474,6 +491,53 @@ begin
 
   ArgsStr := '';
   FullCmd := Command;
+{$IFDEF LINUX}
+  if SameText(ExtractFileName(FullCmd), 'powershell.exe') or SameText(ExtractFileName(FullCmd), 'powershell') or
+     SameText(ExtractFileName(FullCmd), 'pwsh.exe') or SameText(ExtractFileName(FullCmd), 'pwsh') then
+  begin
+    if FileExists('/usr/bin/pwsh') then
+      FullCmd := '/usr/bin/pwsh'
+    else if FileExists('/bin/pwsh') then
+      FullCmd := '/bin/pwsh'
+    else
+    begin
+      ResolvedPath := FileSearch('pwsh', GetEnvironmentVariable('PATH'));
+      if (ResolvedPath <> '') and (Copy(ResolvedPath, 1, 5) <> '/mnt/') then
+        FullCmd := ResolvedPath
+      else
+        FullCmd := '/bin/bash';
+    end;
+  end
+  else if SameText(ExtractFileName(FullCmd), 'cmd.exe') or SameText(ExtractFileName(FullCmd), 'cmd') then
+  begin
+    if FileExists('/bin/bash') then
+      FullCmd := '/bin/bash'
+    else
+      FullCmd := '/bin/sh';
+  end
+  else if SameText(ExtractFileName(FullCmd), 'python.exe') or SameText(ExtractFileName(FullCmd), 'python') then
+  begin
+    if FileExists('/usr/bin/python3') then
+      FullCmd := '/usr/bin/python3'
+    else if FileExists('/usr/bin/python') then
+      FullCmd := '/usr/bin/python'
+    else
+      FullCmd := '/bin/bash';
+  end
+  else if not TPath.IsPathRooted(FullCmd) then
+  begin
+    if FileExists(TPath.Combine(ExeDir, FullCmd)) or DirectoryExists(TPath.Combine(ExeDir, FullCmd)) then
+      FullCmd := TPath.Combine(ExeDir, FullCmd)
+    else
+    begin
+      ResolvedPath := FileSearch(FullCmd, GetEnvironmentVariable('PATH'));
+      if (ResolvedPath <> '') and (Copy(ResolvedPath, 1, 5) <> '/mnt/') then
+        FullCmd := ResolvedPath;
+    end;
+  end;
+  if Copy(FullCmd, 1, 5) = '/mnt/' then
+    FullCmd := '/bin/bash';
+{$ELSE}
   if SameText(FullCmd, 'python.exe') and FileExists(TPath.Combine(ExeDir, 'Python\python.exe')) then
     FullCmd := 'Python\python.exe';
 
@@ -483,26 +547,40 @@ begin
       FullCmd := TPath.Combine(ExeDir, FullCmd)
     else
     begin
-      var SBuf: array[0..MAX_PATH] of Char;
-      var SFPart: PChar;
-      if SearchPath(nil, PChar(FullCmd), nil, MAX_PATH, SBuf, SFPart) > 0 then
-        FullCmd := PChar(@SBuf[0]);
+      ResolvedPath := FileSearch(FullCmd, GetEnvironmentVariable('PATH'));
+      if ResolvedPath <> '' then
+        FullCmd := ResolvedPath;
     end;
   end;
+{$ENDIF}
 
   if SameText(Id, 'pytui') then
   begin
-    var LocalPyDir := TPath.Combine(ExeDir, 'Python');
+    {$IFDEF LINUX}
+    HostAppPy := TPath.Combine(ExeDir, 'PyTui/app.py');
+    if not FileExists(HostAppPy) then
+      HostAppPy := TPath.Combine(ExeDir, 'PyTui' + PathDelim + 'app.py');
+    if FileExists(HostAppPy) then
+    begin
+      if FileExists('/usr/bin/python3') then
+        FullCmd := '/usr/bin/python3'
+      else
+        FullCmd := 'python3';
+      ArgsStr := ' "' + HostAppPy + '"';
+    end;
+    {$ELSE}
+    LocalPyDir := TPath.Combine(ExeDir, 'Python');
     if DirectoryExists(LocalPyDir) then
     begin
-      var HostPyExe := TPath.Combine(LocalPyDir, 'python.exe');
-      var HostAppPy := TPath.Combine(ExtractFilePath(FullCmd), 'app.py');
+      HostPyExe := TPath.Combine(LocalPyDir, 'python.exe');
+      HostAppPy := TPath.Combine(ExtractFilePath(FullCmd), 'app.py');
       if FileExists(HostPyExe) and FileExists(HostAppPy) then
       begin
         FullCmd := HostPyExe;
         ArgsStr := ' "' + HostAppPy + '"';
       end;
     end;
+    {$ENDIF}
   end;
 
   if (Pos('far.exe', LowerCase(FullCmd)) > 0) or SameText(Id, 'far') then
@@ -524,14 +602,13 @@ begin
 
     if (Arg = '.') or (Arg = '.\') then
       Arg := FullWorkDir
-    else if (Arg <> '') and not Arg.StartsWith('-') and not Arg.StartsWith('/') and
-       not TPath.IsPathRooted(Arg) and not Arg.StartsWith('.') and
+    else if (Arg <> '') and (Copy(Arg, 1, 1) <> '-') and (Copy(Arg, 1, 1) <> '/') and
+       not TPath.IsPathRooted(Arg) and (Copy(Arg, 1, 1) <> '.') and
        (DirectoryExists(ExeDir + Arg) or FileExists(ExeDir + Arg)) then
       Arg := ExeDir + Arg;
 
-    var EscArg: string;
     EscArg := StringReplace(Arg, '"', '\"', [rfReplaceAll]);
-    if (EscArg = '') or (Pos(' ', EscArg) > 0) or (Pos('"', Arg) > 0) or not (Arg.StartsWith('-') or Arg.StartsWith('/')) then
+    if (EscArg = '') or (Pos(' ', EscArg) > 0) or (Pos('"', Arg) > 0) or not ((Copy(Arg, 1, 1) = '-') or (Copy(Arg, 1, 1) = '/')) then
       ArgsStr := ArgsStr + ' "' + EscArg + '"'
     else
       ArgsStr := ArgsStr + ' ' + EscArg;
@@ -561,11 +638,35 @@ function TAppEntry.IsExecutableAvailable: Boolean;
 var
   ExeDir: string;
   Cmd: string;
+{$IFDEF MSWINDOWS}
   WinDir: string;
   SysDir: string;
+{$ENDIF}
 begin
   ExeDir := ExtractFilePath(ParamStr(0));
   Cmd := Command;
+{$IFDEF LINUX}
+  if SameText(Id, 'pytui') then
+  begin
+    if FileExists('/usr/bin/python3') or FileExists('/usr/bin/python') then
+      Exit(FileExists(ExeDir + 'PyTui/app.py') or FileExists(ExeDir + 'PyTui/run.cmd'));
+  end;
+  if SameText(Cmd, 'powershell.exe') or SameText(Cmd, 'powershell') or
+     SameText(Cmd, 'pwsh.exe') or SameText(Cmd, 'pwsh') then
+    Exit(FileExists('/usr/bin/pwsh') or FileExists('/bin/pwsh') or
+         ((FileSearch('pwsh', GetEnvironmentVariable('PATH')) <> '') and
+          (Copy(FileSearch('pwsh', GetEnvironmentVariable('PATH')), 1, 5) <> '/mnt/')));
+  if SameText(Cmd, 'cmd.exe') or SameText(Cmd, 'cmd') then
+    Exit(FileExists('/bin/bash') or FileExists('/bin/sh'));
+  if SameText(Cmd, 'python.exe') or SameText(Cmd, 'python') then
+    Exit(FileExists('/usr/bin/python3') or FileExists('/usr/bin/python'));
+  if TPath.IsPathRooted(Cmd) then
+    Exit(FileExists(Cmd) and (Copy(Cmd, 1, 5) <> '/mnt/'));
+  if FileExists(ExeDir + Cmd) then
+    Exit(True);
+  Result := (FileSearch(Cmd, GetEnvironmentVariable('PATH')) <> '') and
+            (Copy(FileSearch(Cmd, GetEnvironmentVariable('PATH')), 1, 5) <> '/mnt/');
+{$ELSE}
   if TPath.IsPathRooted(Cmd) then
     Exit(FileExists(Cmd));
 
@@ -583,6 +684,7 @@ begin
   end;
 
   Result := False;
+{$ENDIF}
 end;
 
 initialization

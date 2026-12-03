@@ -687,7 +687,7 @@ if ($SkipPython) {
 
     $PyTuiRunCmd = Join-Path $TargetPyTuiDir "run.cmd"
     if (-not (Test-Path $PyTuiRunCmd)) {
-      Set-Content -Path $PyTuiRunCmd -Value "@echo off`r`npython app.py`r`n" -Encoding ASCII
+      Set-Content -Path $PyTuiRunCmd -Value "@echo off`r`npython `"%~dp0app.py`"`r`n" -Encoding ASCII
     }
 
 $TlsCliFlag = if ($HasExplicitTlsProvider) { @("-tls:$EffectiveTlsProvider") } else { @() }

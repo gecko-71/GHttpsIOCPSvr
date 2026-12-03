@@ -24,14 +24,16 @@
 
 unit Http3.Types;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   System.SysUtils;
+{$ELSE}
+  SysUtils;
+{$ENDIF}
 
 const
 

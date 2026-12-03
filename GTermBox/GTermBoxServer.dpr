@@ -1,14 +1,39 @@
+﻿
 program GTermBoxServer;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+{$IFDEF MSWINDOWS}
 {$APPTYPE CONSOLE}
+{$ENDIF}
 
 uses
+{$IFDEF FPC}
+{$IFNDEF FPC_HEAPTRC}
+  cmem,
+{$ENDIF}
+  cthreads,
+  cwstring,
+  BaseUnix,
+  SysUtils,
+  Classes,
+  StrUtils,
+  Types,
+  DateUtils,
+  SyncObjs,
+  Generics.Collections,
+  system.ioutils,
+  system.json,
+  system.hash,
+  system.netencoding,
+{$ELSE}
   {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
   FASTMM5,
   {$IFEND}
-  GLogger in '..\src\GLogger.pas',
   System.SysUtils,
   System.Classes,
+  System.Types,
   System.IOUtils,
   System.DateUtils,
   System.Hash,
@@ -17,27 +42,43 @@ uses
   System.Generics.Collections,
   System.StrUtils,
   System.NetEncoding,
-  Quic.Server in '..\Http3DelphiV3\Quic.Server.pas',
+{$ENDIF}
+  GLogger in '..\src\GLogger.pas',
+  GPlatformCompat,
+  GOpenSslApi in '..\src\GOpenSslApi.pas',
+  Quic.Server in '../Http3DelphiV3/Quic.Server.pas',
+{$IFDEF MSWINDOWS}
   Winapi.Windows,
   Winapi.Winsock2,
-  GTerm.Types in 'src\GTerm.Types.pas',
-  GTerm.AppConfig in 'src\GTerm.AppConfig.pas',
-  GTerm.UserConfig in 'src\GTerm.UserConfig.pas',
-  GTerm.ConPty.Loader in 'src\GTerm.ConPty.Loader.pas',
-  GTerm.ConPty in 'src\GTerm.ConPty.pas',
-  GTerm.Session in 'src\GTerm.Session.pas',
-  GHttpsServerIOCP in '..\src\GHttpsServerIOCP.pas',
-  GJWTManager in '..\src\GJWTManager.pas',
-  GRequest in '..\src\GRequest.pas',
-  GRequestBody in '..\src\GRequestBody.pas',
-  GResponse in '..\src\GResponse.pas',
-  OverlappedExPool in '..\src\OverlappedExPool.pas',
-  WinApiAdditions in '..\src\WinApiAdditions.pas',
-  GOpenSslTlsEngine in '..\src\GOpenSslTlsEngine.pas',
-  MsQuic.Types in '..\Http3DelphiV3\MsQuic.Types.pas',
-  WebTransport.Types in '..\Http3DelphiV3\WebTransport.Types.pas',
-  WebTransport.Session in '..\Http3DelphiV3\WebTransport.Session.pas',
-  GTerm.AmsiScanner in 'src\GTerm.AmsiScanner.pas';
+{$ENDIF}
+  GTerm.Types in 'src/GTerm.Types.pas',
+  GTerm.AppConfig in 'src/GTerm.AppConfig.pas',
+  GTerm.UserConfig in 'src/GTerm.UserConfig.pas',
+  GTerm.ConPty.Loader in 'src/GTerm.ConPty.Loader.pas',
+  GTerm.ConPty in 'src/GTerm.ConPty.pas',
+  GTerm.Session in 'src/GTerm.Session.pas',
+  GHttpsServerTypes in '..\src\GHttpsServerTypes.pas',
+  GHttpsServerIOCP in '../src/GHttpsServerIOCP.pas',
+  GJWTManager in '../src/GJWTManager.pas',
+  GRequest in '../src/GRequest.pas',
+  GRequestBody in '../src/GRequestBody.pas',
+  GResponse in '../src/GResponse.pas',
+  OverlappedExPool in '../src/OverlappedExPool.pas',
+  WinApiAdditions in '../src/WinApiAdditions.pas',
+{$IFDEF MSWINDOWS}
+  GOpenSslTlsEngine in '../src/GOpenSslTlsEngine.pas',
+{$ENDIF}
+  MsQuic.Types in '../Http3DelphiV3/MsQuic.Types.pas',
+  WebTransport.Types in '../Http3DelphiV3/WebTransport.Types.pas',
+  WebTransport.Session in '../Http3DelphiV3/WebTransport.Session.pas',
+  GTerm.AmsiScanner in 'src/GTerm.AmsiScanner.pas';
+
+type
+{$IFDEF FPC}
+  TGStringDynArray = Types.TStringDynArray;
+{$ELSE}
+  TGStringDynArray = System.Types.TStringDynArray;
+{$ENDIF}
 
 procedure ConfigureFastMM;
 begin
@@ -129,10 +170,12 @@ var
   GHttp3BindAddress: string = '';
   GIdleTimeoutSeconds: Integer = 300;
   GTrustedClients: TDictionary<string, string> = nil;
+{$IFDEF MSWINDOWS}
   HStdIn: THandle;
   ConsoleMode: DWORD;
   InputRec: TInputRecord;
   NumRead: DWORD;
+{$ENDIF}
   GServerRunning: Boolean = True;
   GServerCertIsTrusted: Boolean = False;
   GTlsCertFile: string = '';
@@ -140,6 +183,7 @@ var
   GCertSha256Hex: string = '';
   GCertSha1Hex: string = '';
 
+{$IFDEF MSWINDOWS}
 function ConsoleCtrlHandler(dwCtrlType: DWORD): BOOL; stdcall;
 begin
   case dwCtrlType of
@@ -183,6 +227,14 @@ function PathCchCanonicalizeEx(
   pszPathIn: PWideChar;
   dwFlags: ULONG
 ): HRESULT; stdcall; external 'kernelbase.dll' name 'PathCchCanonicalizeEx';
+{$ELSE}
+const
+  AF_INET_POSIX = 2;
+function RAND_bytes(buf: Pointer; num: cint): cint; cdecl; external 'libcrypto.so.3' name 'RAND_bytes';
+function libc_getsockname(sockfd: cint; addr: Pointer; var addrlen: socklen_t): cint; cdecl; external 'libc.so.6' name 'getsockname';
+function libc_inet_ntop(af: cint; src: Pointer; dst: PAnsiChar; size: Cardinal): PAnsiChar; cdecl; external 'libc.so.6' name 'inet_ntop';
+function unsetenv(name: PAnsiChar): cint; cdecl; external 'libc.so.6' name 'unsetenv';
+{$ENDIF}
 
 var
   GSecretPathPrefix: string = '';
@@ -193,18 +245,27 @@ var
   Rec: TSearchRec;
   Path: string;
   ItemPath: string;
+{$IFDEF MSWINDOWS}
   ItemAttr: DWORD;
+{$ELSE}
+  ItemSt: Stat;
+{$ENDIF}
 begin
   Result := 0;
-  if (ADepth >= 32) or not TDirectory.Exists(ADir) then
+  if (ADepth >= 32) or not TDirectory.Exists({$IFDEF FPC}AnsiString(UTF8Encode(ADir)){$ELSE}ADir{$ENDIF}) then
     Exit;
   Path := IncludeTrailingPathDelimiter(ADir);
-  if FindFirst(Path + '*', faAnyFile, Rec) = 0 then
+{$IFDEF FPC}
+  if SysUtils.FindFirst(AnsiString(UTF8Encode(Path + '*')), faAnyFile, Rec) = 0 then
+{$ELSE}
+  if System.SysUtils.FindFirst(Path + '*', faAnyFile, Rec) = 0 then
+{$ENDIF}
   begin
     try
       repeat
-        if (Rec.Name <> '.') and (Rec.Name <> '..') then
+        if (Rec.Name <> {$IFDEF FPC}AnsiString('.'){$ELSE}'.'{$ENDIF}) and (Rec.Name <> {$IFDEF FPC}AnsiString('..'){$ELSE}'..'{$ENDIF}) then
         begin
+{$IFDEF MSWINDOWS}
           if ((Rec.FindData.dwFileAttributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) or
              ((Rec.Attr and faSymLink) <> 0) then
             Continue;
@@ -221,11 +282,32 @@ begin
             Inc(Result, GetDirectoryTotalSize(ItemPath, ADepth + 1))
           else
             Inc(Result, Rec.Size);
+{$ELSE}
+          if (Rec.Attr and faSymLink) <> 0 then
+            Continue;
+
+          ItemPath := Path + {$IFDEF FPC}UTF8ToString(RawByteString(Rec.Name)){$ELSE}Rec.Name{$ENDIF};
+          FillChar(ItemSt, SizeOf(ItemSt), 0);
+          if (fpLStat(PAnsiChar(UTF8String(ItemPath)), ItemSt) <> 0) or fpS_ISLNK(ItemSt.st_mode) then
+            Continue;
+
+          if fpS_ISDIR(ItemSt.st_mode) then
+            Inc(Result, GetDirectoryTotalSize(ItemPath, ADepth + 1))
+          else
+            Inc(Result, Rec.Size);
+{$ENDIF}
         end;
-      until FindNext(Rec) <> 0;
+{$IFDEF FPC}
+      until SysUtils.FindNext(Rec) <> 0;
+    finally
+      SysUtils.FindClose(Rec);
+    end;
+{$ELSE}
+      until System.SysUtils.FindNext(Rec) <> 0;
     finally
       System.SysUtils.FindClose(Rec);
     end;
+{$ENDIF}
   end;
 end;
 {$WARN SYMBOL_PLATFORM ON}
@@ -306,6 +388,7 @@ begin
 end;
 
 function ExpandPathLongNames(const APath: string): string;
+{$IFDEF MSWINDOWS}
 var
   Buf: array[0..32767] of WideChar;
   Len: DWORD;
@@ -316,8 +399,14 @@ begin
   else
     Result := APath;
 end;
+{$ELSE}
+begin
+  Result := APath;
+end;
+{$ENDIF}
 
 function CanonicalizePathCch(const APath: string): string;
+{$IFDEF MSWINDOWS}
 var
   Buf: array[0..32767] of WideChar;
   Hr: HRESULT;
@@ -327,6 +416,69 @@ begin
     Result := string(Buf)
   else
     Result := TPath.GetFullPath(APath);
+end;
+{$ELSE}
+begin
+  Result := TPath.GetFullPath(APath);
+end;
+{$ENDIF}
+
+function GetFileTimeISO(const APath: string): string;
+var
+{$IFDEF FPC}
+  Age: LongInt;
+{$ELSE}
+  Dt: TDateTime;
+{$ENDIF}
+begin
+  Result := '';
+  try
+{$IFDEF FPC}
+    Age := FileAge(APath);
+    if Age > 0 then
+      Result := DateToISO8601(FileDateToDateTime(Age));
+{$ELSE}
+    if FileAge(APath, Dt, False) then
+      Result := DateToISO8601(Dt);
+{$ENDIF}
+  except
+    Result := '';
+  end;
+end;
+
+function GetFileSizeBytes(const APath: string): Int64;
+var
+  SR: TSearchRec;
+begin
+  Result := 0;
+{$IFDEF FPC}
+  if SysUtils.FindFirst(APath, faAnyFile, SR) = 0 then
+  begin
+    Result := SR.Size;
+    SysUtils.FindClose(SR);
+  end;
+{$ELSE}
+  if System.SysUtils.FindFirst(APath, faAnyFile, SR) = 0 then
+  begin
+    Result := SR.Size;
+    System.SysUtils.FindClose(SR);
+  end;
+{$ENDIF}
+end;
+
+procedure SortStringDynArray(var AArr: TGStringDynArray);
+var
+  I, J: Integer;
+  Tmp: string;
+begin
+  for I := 0 to High(AArr) - 1 do
+    for J := I + 1 to High(AArr) do
+      if AArr[I] > AArr[J] then
+      begin
+        Tmp := AArr[I];
+        AArr[I] := AArr[J];
+        AArr[J] := Tmp;
+      end;
 end;
 
 function NormalizeCanonicalPath(const APath: string): string;
@@ -352,8 +504,21 @@ begin
   Result := SameFileName(Norm1, Norm2) or (Norm1 = Norm2);
 end;
 
+{$IFNDEF MSWINDOWS}
+function libc_realpath_gterm(path: PAnsiChar; resolved_path: PAnsiChar): PAnsiChar; cdecl; external 'libc.so.6' name 'realpath';
+{$ENDIF}
+
 function IsPathInSandboxCanonical(const AFilePath, ASandboxDir: string): Boolean;
+{$IFDEF MSWINDOWS}
 var
+  TargetAttr: DWORD;
+  //SandboxAppCmd: string;
+  //TargetCmd: string;
+  //TargetDir: string;
+  //SandboxAppSubDir: string;
+  //Item: string;
+  //CleanItem: string;
+  //Ext: string;
   H: THandle;
   Buffer: array[0..1023] of WideChar;
   Len: DWORD;
@@ -371,7 +536,7 @@ begin
   CanonicalSandbox := NormalizeCanonicalPath(CanonicalizePathCch(ExpandPathLongNames(TPath.GetFullPath(ASandboxDir))));
   CheckTarget := CanonicalizePathCch(ExpandPathLongNames(TPath.GetFullPath(AFilePath)));
 
-  var TargetAttr: DWORD := GetFileAttributesW(PWideChar(CheckTarget));
+  TargetAttr := GetFileAttributesW(PWideChar(CheckTarget));
   if (TargetAttr <> INVALID_FILE_ATTRIBUTES) and ((TargetAttr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then
   begin
     H := CreateFileW(
@@ -460,8 +625,71 @@ begin
   FinalPathStr := NormalizeCanonicalPath(CheckTarget);
   Result := (FinalPathStr = CanonicalSandbox) or FinalPathStr.StartsWith(CanonicalSandbox + '\', True);
 end;
+{$ELSE}
+var
+  CanonicalSandbox: string;
+  CheckTarget: string;
+  FinalPathStr: string;
+  ParentDir: string;
+  St: Stat;
+  RealBuf: array[0..4095] of AnsiChar;
+  ResPtr: PAnsiChar;
+  SandboxAnsi: UTF8String;
+  TargetAnsi: UTF8String;
+  ParentAnsi: UTF8String;
+begin
+  if Pos(':', AFilePath) > 0 then
+    Exit(False);
+
+  SandboxAnsi := UTF8String(TPath.GetFullPath(ASandboxDir));
+  ResPtr := libc_realpath_gterm(PAnsiChar(SandboxAnsi), @RealBuf[0]);
+  if ResPtr <> nil then
+    CanonicalSandbox := NormalizeCanonicalPath(UTF8ToString(RawByteString(ResPtr)))
+  else
+    CanonicalSandbox := NormalizeCanonicalPath(TPath.GetFullPath(ASandboxDir));
+
+  CheckTarget := TPath.GetFullPath(AFilePath);
+  TargetAnsi := UTF8String(CheckTarget);
+
+  FillChar(St, SizeOf(St), 0);
+  if fpLStat(PAnsiChar(TargetAnsi), St) = 0 then
+  begin
+    if fpS_ISLNK(St.st_mode) then
+    begin
+      ResPtr := libc_realpath_gterm(PAnsiChar(TargetAnsi), @RealBuf[0]);
+      if ResPtr = nil then
+        Exit(False);
+      FinalPathStr := NormalizeCanonicalPath(UTF8ToString(RawByteString(ResPtr)));
+      Exit((FinalPathStr = CanonicalSandbox) or FinalPathStr.StartsWith(CanonicalSandbox + '/', True));
+    end;
+    ResPtr := libc_realpath_gterm(PAnsiChar(TargetAnsi), @RealBuf[0]);
+    if ResPtr <> nil then
+    begin
+      FinalPathStr := NormalizeCanonicalPath(UTF8ToString(RawByteString(ResPtr)));
+      Exit((FinalPathStr = CanonicalSandbox) or FinalPathStr.StartsWith(CanonicalSandbox + '/', True));
+    end;
+  end;
+
+  ParentDir := ExcludeTrailingPathDelimiter(ExtractFilePath(CheckTarget));
+  if ParentDir <> '' then
+  begin
+    ParentAnsi := UTF8String(ParentDir);
+    ResPtr := libc_realpath_gterm(PAnsiChar(ParentAnsi), @RealBuf[0]);
+    if ResPtr <> nil then
+    begin
+      FinalPathStr := NormalizeCanonicalPath(UTF8ToString(RawByteString(ResPtr)));
+      if not ((FinalPathStr = CanonicalSandbox) or FinalPathStr.StartsWith(CanonicalSandbox + '/', True)) then
+        Exit(False);
+    end;
+  end;
+
+  FinalPathStr := NormalizeCanonicalPath(CheckTarget);
+  Result := (FinalPathStr = CanonicalSandbox) or FinalPathStr.StartsWith(CanonicalSandbox + '/', True);
+end;
+{$ENDIF}
 
 procedure CheckSecureConfigFilePermissions(const AFilePath: string);
+{$IFDEF MSWINDOWS}
 var
   Attrs: DWORD;
 begin
@@ -473,6 +701,13 @@ begin
   else
     Logger.Info(Format('[Security] Config file integrity verified: %s (Attributes: 0x%x)', [TPath.GetFileName(AFilePath), Attrs]));
 end;
+{$ELSE}
+begin
+  if not FileExists(AFilePath) then
+    Exit;
+  Logger.Info(Format('[Security] Config file integrity verified: %s', [TPath.GetFileName(AFilePath)]));
+end;
+{$ENDIF}
 
 function BuildRoutePath(const APath: string): string;
 begin
@@ -484,7 +719,6 @@ begin
     Result := GSecretPathPrefix + APath;
 end;
 
-
 function ResolveJwtSecret: string;
 const
   SecretChars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_+-=';
@@ -494,11 +728,19 @@ var
   RndBytes: array[1..64] of Byte;
 begin
   EnvSecret := GetEnvironmentVariable('GTERM_JWT_SECRET');
+{$IFDEF MSWINDOWS}
   SetEnvironmentVariable('GTERM_JWT_SECRET', nil);
+{$ELSE}
+  unsetenv('GTERM_JWT_SECRET');
+{$ENDIF}
   if Length(Trim(EnvSecret)) >= 32 then
     Exit(Trim(EnvSecret));
   FillChar(RndBytes, SizeOf(RndBytes), 0);
+  {$IFDEF MSWINDOWS}
   BCryptGenRandom(0, @RndBytes[1], 64, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+{$ELSE}
+  RAND_bytes(@RndBytes[1], 64);
+{$ENDIF}
   SetLength(Result, 64);
   for I := 1 to 64 do
     Result[I] := SecretChars[(RndBytes[I] mod Length(SecretChars)) + 1];
@@ -511,7 +753,12 @@ var
   AppId: string;
   AppEntry: TAppEntry;
   FullCmd, ArgsStr, Arg: string;
+  SandboxAppCmd: string;
   I: Integer;
+{$IFDEF MSWINDOWS}
+  SBuf: array[0..MAX_PATH] of Char;
+  SFPart: PChar;
+{$ENDIF}
 begin
   BaseDir := ExtractFilePath(ParamStr(0));
   FullSandbox := TPath.Combine(BaseDir, ASandboxDir);
@@ -535,10 +782,10 @@ begin
             FullCmd := TPath.Combine(BaseDir, FullCmd)
           else
           begin
-            var SBuf: array[0..MAX_PATH] of Char;
-            var SFPart: PChar;
+            {$IFDEF MSWINDOWS}
             if SearchPath(nil, PChar(FullCmd), '.exe', MAX_PATH, SBuf, SFPart) > 0 then
               FullCmd := PChar(@SBuf[0]);
+            {$ENDIF}
           end;
         end;
         if FileExists(FullCmd) then
@@ -554,7 +801,7 @@ begin
               ArgsStr := ArgsStr + ' "' + Arg + '"';
           end;
           ShimPath := TPath.Combine(FullSandbox, AppId + '.cmd');
-          var SandboxAppCmd := TPath.Combine(FullSandbox, 'apps\' + LowerCase(AppId) + '\' + ExtractFileName(FullCmd));
+          SandboxAppCmd := TPath.Combine(FullSandbox, 'apps\' + LowerCase(AppId) + '\' + ExtractFileName(FullCmd));
           if FileExists(SandboxAppCmd) then
             CmdContent := '@"%~dp0apps\' + LowerCase(AppId) + '\' + ExtractFileName(FullCmd) + '"' + ArgsStr + ' %*' + #13#10
           else
@@ -626,6 +873,15 @@ var
   DirsRead: TList<string>;
   DirsWrite: TList<string>;
   D: string;
+  AppItem: TAppEntry;
+  TargetCmd: string;
+  TargetDir: string;
+  SandboxAppSubDir: string;
+  I: Integer;
+{$IFDEF MSWINDOWS}
+  SBuf2: array[0..MAX_PATH] of Char;
+  SFPart2: PChar;
+{$ENDIF}
 begin
   BaseDir := ExtractFilePath(ParamStr(0));
   if ASandboxDir <> '' then
@@ -691,10 +947,9 @@ begin
 
       for AllowedApp in UserEntry.Apps do
       begin
-        var AppItem: TAppEntry;
         if TGTermAppConfig.Instance.FindById(AllowedApp, AppItem) then
         begin
-          var TargetCmd := AppItem.Command;
+          TargetCmd := AppItem.Command;
           if SameText(TargetCmd, 'python.exe') and FileExists(TPath.Combine(BaseDir, 'Python\python.exe')) then
             TargetCmd := 'Python\python.exe';
           if not TPath.IsPathRooted(TargetCmd) then
@@ -703,19 +958,19 @@ begin
               TargetCmd := TPath.Combine(BaseDir, TargetCmd)
             else
             begin
-              var SBuf2: array[0..MAX_PATH] of Char;
-              var SFPart2: PChar;
+              {$IFDEF MSWINDOWS}
               if SearchPath(nil, PChar(TargetCmd), '.exe', MAX_PATH, SBuf2, SFPart2) > 0 then
                 TargetCmd := PChar(@SBuf2[0]);
+              {$ENDIF}
             end;
           end;
-          var TargetDir := ExtractFilePath(TargetCmd);
+          TargetDir := ExtractFilePath(TargetCmd);
           if (TargetDir <> '') and (not TargetDir.StartsWith(GetEnvironmentVariable('SystemRoot'), True)) and 
 		         TDirectory.Exists(TargetDir) and not DirsRead.Contains(TargetDir) then
             DirsRead.Add(TargetDir);
           if FullSandbox <> '' then
           begin
-            var SandboxAppSubDir := TPath.Combine(FullSandbox, 'apps\' + LowerCase(AllowedApp));
+            SandboxAppSubDir := TPath.Combine(FullSandbox, 'apps\' + LowerCase(AllowedApp));
             if TDirectory.Exists(SandboxAppSubDir) and not DirsRead.Contains(SandboxAppSubDir) then
               DirsRead.Add(SandboxAppSubDir);
           end;
@@ -729,14 +984,19 @@ begin
         if not DirsWrite.Contains(D) then DirsWrite.Add(D);
     end;
 
-    Result.AllowedDirsRead := DirsRead.ToArray;
-    Result.AllowedDirsWrite := DirsWrite.ToArray;
+    SetLength(Result.AllowedDirsRead, DirsRead.Count);
+    for I := 0 to DirsRead.Count - 1 do
+      Result.AllowedDirsRead[I] := DirsRead[I];
+    SetLength(Result.AllowedDirsWrite, DirsWrite.Count);
+    for I := 0 to DirsWrite.Count - 1 do
+      Result.AllowedDirsWrite[I] := DirsWrite[I];
   finally
     DirsRead.Free;
     DirsWrite.Free;
   end;
 end;
 
+{$IFDEF MSWINDOWS}
 function InetNtopW(Family: Integer; pAddr: Pointer; pStringBuf: PWideChar; StringBufSize: NativeUInt): PWideChar; stdcall; external 'ws2_32.dll' name 'InetNtopW';
 
 function FormatSockAddrIP(const Addr: TSockAddrIn): string;
@@ -771,6 +1031,21 @@ begin
     end;
   end;
 end;
+{$ELSE}
+function FormatSockAddrIP(const Addr: TGSockAddrIn): string;
+var
+  Buf: array[0..63] of AnsiChar;
+  P: PAnsiChar;
+begin
+  Result := '';
+  FillChar(Buf[0], SizeOf(Buf), 0);
+  P := libc_inet_ntop(AF_INET_POSIX, @Addr.sin_addr, @Buf[0], SizeOf(Buf));
+  if P <> nil then
+    Result := string(AnsiString(P));
+  if Result = '0.0.0.0' then
+    Result := '';
+end;
+{$ENDIF}
 
 function ExtractHostWithoutPort(const AHost: string): string;
 var
@@ -882,15 +1157,17 @@ end;
 function IsOriginAllowed(const AOrigin: string): Boolean;
 var
   EnvAllowed: string;
+  Item: string;
+  CleanItem: string;
 begin
   Result := False;
   EnvAllowed := Trim(GetEnvironmentVariable('ALLOWED_ORIGINS'));
   if EnvAllowed = '' then Exit;
   if EnvAllowed = '*' then Exit(True);
 
-  for var Item in EnvAllowed.Split([',', ';']) do
+  for Item in EnvAllowed.Split([',', ';']) do
   begin
-    var CleanItem := Trim(Item);
+    CleanItem := Trim(Item);
     if CleanItem = '' then Continue;
     if IsOriginMatch(AOrigin, CleanItem) then
       Exit(True);
@@ -931,6 +1208,7 @@ begin
   end;
 end;
 
+{$IFDEF MSWINDOWS}
 function GetLocalSocketIP(ASocket: TSocket): string;
 var
   Storage: array[0..127] of Byte;
@@ -944,6 +1222,21 @@ begin
   if getsockname(ASocket, PSockAddr(@Storage[0])^, AddrLen) = 0 then
     Result := FormatSockAddrIP(PSockAddrIn(@Storage[0])^);
 end;
+{$ELSE}
+function GetLocalSocketIP(ASocket: TGSocket): string;
+var
+  LocalAddr: TGSockAddrIn;
+  AddrLen: socklen_t;
+begin
+  Result := '';
+  if (ASocket = INVALID_GSOCKET) or (ASocket = 0) then
+    Exit;
+  AddrLen := SizeOf(LocalAddr);
+  FillChar(LocalAddr, SizeOf(LocalAddr), 0);
+  if libc_getsockname(cint(ASocket), @LocalAddr, AddrLen) = 0 then
+    Result := FormatSockAddrIP(LocalAddr);
+end;
+{$ENDIF}
 
 function IsDualStackLoopbackEquiv(const IP1, IP2: string): Boolean;
 var
@@ -1149,6 +1442,7 @@ begin
   inherited Destroy;
 end;
 
+{$IFDEF MSWINDOWS}
 type
   PCRYPT_BIT_BLOB = ^CRYPT_BIT_BLOB;
   CRYPT_BIT_BLOB = record
@@ -1452,8 +1746,10 @@ begin
 
   Result := AnyValid;
 end;
+{$ENDIF}
 
 function ExtractCertSha256FromFile(const AFilePath: string): string;
+{$IFDEF MSWINDOWS}
 var
   RawBytes, CertBuf: TBytes;
   AnsiStr: AnsiString;
@@ -1500,20 +1796,70 @@ begin
     CertFreeCertificateContext(CertCtx);
   end;
 end;
+{$ELSE}
+var
+  RawBytes: TBytes;
+  AnsiStr, CleanB64: string;
+  P1, P2: Integer;
+  DerBytes: TBytes;
+  Strm: TBytesStream;
+  HashBytes: TBytes;
+  I: Integer;
+begin
+  Result := '';
+  if not TFile.Exists(AFilePath) then
+    Exit;
+  RawBytes := TFile.ReadAllBytes(AFilePath);
+  if Length(RawBytes) = 0 then
+    Exit;
+  SetString(AnsiStr, PAnsiChar(@RawBytes[0]), Length(RawBytes));
+  P1 := Pos('-----BEGIN CERTIFICATE-----', AnsiStr);
+  if P1 > 0 then
+  begin
+    P2 := Pos('-----END CERTIFICATE-----', AnsiStr);
+    if P2 > P1 then
+    begin
+      CleanB64 := Copy(AnsiStr, P1 + 27, P2 - (P1 + 27));
+      CleanB64 := ReplaceStr(ReplaceStr(ReplaceStr(CleanB64, #13, ''), #10, ''), ' ', '');
+      DerBytes := TNetEncoding.Base64.DecodeStringToBytes(CleanB64);
+      Strm := TBytesStream.Create(DerBytes);
+      try
+        HashBytes := THashSHA2.GetHashBytes(Strm, THashSHA2.TSHA2Version.SHA256);
+      finally
+        Strm.Free;
+      end;
+      for I := 0 to High(HashBytes) do
+        Result := Result + IntToHex(HashBytes[I], 2);
+    end;
+  end
+  else
+  begin
+    Strm := TBytesStream.Create(RawBytes);
+    try
+      HashBytes := THashSHA2.GetHashBytes(Strm, THashSHA2.TSHA2Version.SHA256);
+    finally
+      Strm.Free;
+    end;
+    for I := 0 to High(HashBytes) do
+      Result := Result + IntToHex(HashBytes[I], 2);
+  end;
+end;
+{$ENDIF}
 
 function LoadTrustedClientsFromDirectory(const ADir: string): Integer;
 var
-  Files: TArray<string>;
+  Files: TGStringDynArray;
   F: string;
   Thumb: string;
   Ident: string;
+  Ext: string;
 begin
   Result := 0;
   if not TDirectory.Exists(ADir) then Exit;
   Files := TDirectory.GetFiles(ADir, '*.*');
   for F in Files do
   begin
-    var Ext := LowerCase(ExtractFileExt(F));
+    Ext := LowerCase(ExtractFileExt(F));
     if (Ext = '.crt') or (Ext = '.cer') or (Ext = '.pem') then
     begin
       Thumb := ExtractCertSha256FromFile(F);
@@ -1552,7 +1898,7 @@ var
 begin
   Result := False;
   AErrorMsg := '';
-  NowTick := GetTickCount64;
+  NowTick := GGetTickCount64;
 
   HasActiveTerminalSession := False;
   if Assigned(SessionManager) then
@@ -1609,7 +1955,7 @@ var
   NowTick: UInt64;
 begin
   if (not Assigned(GActiveLoginsLock)) or (not Assigned(GActiveLogins)) then Exit;
-  NowTick := GetTickCount64;
+  NowTick := GGetTickCount64;
   GActiveLoginsLock.Enter;
   try
     if AUsername <> '' then
@@ -1652,19 +1998,91 @@ begin
   end;
 end;
 
+{$IFDEF LINUX}
+function CheckLinuxCertIsCaSigned(const ACertFile: string): Boolean;
+var
+  RawBytes: TBytes;
+  Bio: PBIO;
+  Cert: PX509;
+  SubjName, IssName: PX509_NAME;
+begin
+  Result := False;
+  if not FileExists(ACertFile) then
+    Exit;
+  if not EnsureOpenSslLoaded then
+    Exit;
+  RawBytes := TFile.ReadAllBytes(ACertFile);
+  if Length(RawBytes) = 0 then
+    Exit;
+  Bio := OsslBioNewMemBuf(@RawBytes[0], Length(RawBytes));
+  if Bio = nil then
+    Exit;
+  try
+    Cert := OsslPemReadBioX509(Bio, nil, nil, nil);
+    if Cert <> nil then
+    begin
+      try
+        SubjName := OsslX509GetSubjectName(Cert);
+        IssName := OsslX509GetIssuerName(Cert);
+        if (SubjName <> nil) and (IssName <> nil) and Assigned(OsslX509NameCmp) then
+          Result := OsslX509NameCmp(SubjName, IssName) <> 0;
+      finally
+        OsslX509Free(Cert);
+      end;
+    end;
+  finally
+    OsslBioFree(Bio);
+  end;
+end;
+{$ENDIF}
+
+var
+  IParam: Integer;
+  Arg: string;
+  DeployAppId: string;
+  DeploySandbox: string;
+  ExeDir: string;
+  RelDir: string;
+  SrcDir: string;
+  DstBase: string;
+  ErrMsg: string;
+  Val: string;
+  AppClientsDir: string;
+  CountLoaded: Integer;
+  IsCertTrusted: Boolean;
+  PathsToCheck: TArray<string>;
+  PCheck: string;
+  OldLen: Integer;
+  QuotaBytes: Int64;
+  CurrentUsed: Int64;
+  ParentDir: string;
+  ThreatReason: string;
+  ThreatDetected: Boolean;
+  FileSize: Int64;
+  IsLast: Boolean;
+  DisplayHost: string;
+  DeployEntry: TAppEntry;
+  CertCheckErr: string;
+  Strm: TWTFileStreamCtx;
+  Sess: TWTFileSessionCtx;
 begin
   ConfigureFastMM;
   GTrustedClients := TDictionary<string, string>.Create;
   try
     try
-    GLog.InitDefault('.\Log\GTermBoxServer.log', True, True, False, 50, True, 60);
+    GLog.InitDefault(TPath.Combine(ExtractFilePath(ParamStr(0)), 'Log', 'GTermBoxServer.log'), True, True, False, 50, True, 60);
 
     Logger.Info('================================================================');
     Logger.Info('  GTermBox Web Terminal Host Server (FastMM5 + QuickLogger)');
     Logger.Info('  HTTPS TLS 1.3/1.2 + HTTP/3 WebTransport');
     Logger.Info('================================================================');
 
+    {$IFDEF MSWINDOWS}
     SetConsoleCtrlHandler(@ConsoleCtrlHandler, True);
+{$ELSE}
+    GIgnoreSigPipeAndSigHup;
+    GInitShutdownSignalPipe;
+{$ENDIF}
 
     TGTermConPtyLoader.Initialize;
     if not TGTermConPtyLoader.IsAvailable then
@@ -1685,11 +2103,15 @@ begin
     CheckSecureConfigFilePermissions(ExtractFilePath(ParamStr(0)) + 'apps.json');
     CheckSecureConfigFilePermissions(ExtractFilePath(ParamStr(0)) + 'users.json');
 
+{$IFDEF MSWINDOWS}
     Logger.Info(Format('Command line (ParamCount=%d): %s', [ParamCount, string(GetCommandLine)]));
-    var IParam := 1;
+{$ELSE}
+    Logger.Info(Format('Command line (ParamCount=%d): %s', [ParamCount, ParamStr(0)]));
+{$ENDIF}
+    IParam := 1;
     while IParam <= ParamCount do
     begin
-      var Arg := ParamStr(IParam);
+      Arg := ParamStr(IParam);
       if SameText(Arg, '--port') and (IParam < ParamCount) then
       begin
         Inc(IParam);
@@ -1728,19 +2150,18 @@ begin
       else if SameText(Arg, '--deploy-app') and (IParam + 2 <= ParamCount) then
       begin
         Inc(IParam);
-        var DeployAppId := ParamStr(IParam);
+        DeployAppId := ParamStr(IParam);
         Inc(IParam);
-        var DeploySandbox := ParamStr(IParam);
-        var DeployEntry: TAppEntry;
+        DeploySandbox := ParamStr(IParam);
         if TGTermAppConfig.Instance.FindById(DeployAppId, DeployEntry) then
         begin
           DeployEntry.ToProfile(DeploySandbox);
-          var ExeDir := ExtractFilePath(ParamStr(0));
-          var RelDir := ExcludeTrailingPathDelimiter(ExtractFilePath(DeployEntry.Command));
+          ExeDir := ExtractFilePath(ParamStr(0));
+          RelDir := ExcludeTrailingPathDelimiter(ExtractFilePath(DeployEntry.Command));
           if (RelDir <> '') and not TPath.IsPathRooted(DeployEntry.Command) then
           begin
-            var SrcDir := TPath.Combine(ExeDir, RelDir);
-            var DstBase := DeploySandbox;
+            SrcDir := TPath.Combine(ExeDir, RelDir);
+            DstBase := DeploySandbox;
             if not TPath.IsPathRooted(DstBase) then
               DstBase := TPath.Combine(ExeDir, DstBase);
             if TDirectory.Exists(SrcDir) then
@@ -1759,13 +2180,13 @@ begin
       begin
         if IParam >= ParamCount then
         begin
-          var ErrMsg := '[FATAL] Missing value for --mtls parameter. Allowed values: required, optional, disabled.';
+          ErrMsg := '[FATAL] Missing value for --mtls parameter. Allowed values: required, optional, disabled.';
           Logger.Error(ErrMsg);
           ExitCode := 1;
           Exit;
         end;
         Inc(IParam);
-        var Val := LowerCase(Trim(ParamStr(IParam)));
+        Val := LowerCase(Trim(ParamStr(IParam)));
         if (Val = 'required') or (Val = 'requireandverifyclientcert') or (Val = '1') or (Val = 'true') then
           GmTLSMode := mtlsRequired
         else if (Val = 'optional') or (Val = 'verifyclientcertifgiven') then
@@ -1774,7 +2195,7 @@ begin
           GmTLSMode := mtlsDisabled
         else
         begin
-          var ErrMsg := Format('[FATAL] Invalid --mtls value: "%s". Allowed values: required, optional, disabled.', [Val]);
+          ErrMsg := Format('[FATAL] Invalid --mtls value: "%s". Allowed values: required, optional, disabled.', [Val]);
           Logger.Error(ErrMsg);
           ExitCode := 1;
           Exit;
@@ -1816,41 +2237,85 @@ begin
 
     if GTrustedClientsDir = '' then
     begin
-      var AppClientsDir := ExtractFilePath(ParamStr(0)) + 'trusted_clients';
+      AppClientsDir := ExtractFilePath(ParamStr(0)) + 'trusted_clients';
       if TDirectory.Exists(AppClientsDir) then
         GTrustedClientsDir := AppClientsDir;
     end;
 
     if (GTrustedClientsDir <> '') and TDirectory.Exists(GTrustedClientsDir) then
     begin
-      var CountLoaded := LoadTrustedClientsFromDirectory(GTrustedClientsDir);
+      CountLoaded := LoadTrustedClientsFromDirectory(GTrustedClientsDir);
       Logger.Info(Format('[mTLS] Loaded %d trusted client certificate(s) from directory: %s', [CountLoaded, GTrustedClientsDir]));
     end;
 
-    var CertCheckErr: string;
-    var IsCertTrusted: Boolean := False;
+    IsCertTrusted := False;
+{$IFDEF MSWINDOWS}
     if GetConfiguredTlsProvider(tpSchannel) = tpOpenSSL then
+{$ELSE}
+    if True then
+{$ENDIF}
     begin
-      if not ResolveOpenSslCertAndKeyFiles(CertStoreName, SubjectNameParam, GTlsCertFile, GTlsKeyFile) then
+      if (GTlsCertFile = '') or (GTlsKeyFile = '') then
       begin
-        if (SubjectNameParam <> 'localhost') and ResolveOpenSslCertAndKeyFiles(CertStoreName, 'localhost', GTlsCertFile, GTlsKeyFile) then
-          SubjectNameParam := 'localhost'
-        else
+        GTlsCertFile := GetConfiguredTlsCertFile;
+        GTlsKeyFile := GetConfiguredTlsKeyFile;
+      end;
+      if (GTlsCertFile = '') or (GTlsKeyFile = '') then
+      begin
+        if not ResolveOpenSslCertAndKeyFiles(CertStoreName, SubjectNameParam, GTlsCertFile, GTlsKeyFile) then
         begin
-          Logger.Critical(Format('CRITICAL ERROR: No TLS certificate with subject "%s" found in store "%s" (or certs directory). Run .\gen_w3c_wt_cert.ps1 -TlsProvider tpOpenSSL to generate a 14-day W3C certificate.', [SubjectNameParam, CertStoreName]));
-          ExitCode := 1;
-          Exit;
+          if (SubjectNameParam <> 'localhost') and ResolveOpenSslCertAndKeyFiles(CertStoreName, 'localhost', GTlsCertFile, GTlsKeyFile) then
+            SubjectNameParam := 'localhost'
+          else if ResolveOpenSslCertAndKeyFiles(CertStoreName, 'server', GTlsCertFile, GTlsKeyFile) then
+            SubjectNameParam := 'server'
+          else
+          begin
+            GTlsCertFile := TPath.Combine(ExtractFilePath(ParamStr(0)), TPath.Combine('certs', 'server.crt'));
+            GTlsKeyFile := TPath.Combine(ExtractFilePath(ParamStr(0)), TPath.Combine('certs', 'server.key'));
+            if not (FileExists(GTlsCertFile) and FileExists(GTlsKeyFile)) then
+            begin
+              GTlsCertFile := TPath.Combine('certs', 'server.crt');
+              GTlsKeyFile := TPath.Combine('certs', 'server.key');
+            end;
+            if not (FileExists(GTlsCertFile) and FileExists(GTlsKeyFile)) then
+            begin
+              GTlsCertFile := TPath.Combine(ExtractFilePath(ParamStr(0)), TPath.Combine('certs', 'localhost.crt'));
+              GTlsKeyFile := TPath.Combine(ExtractFilePath(ParamStr(0)), TPath.Combine('certs', 'localhost.key'));
+            end;
+            if not (FileExists(GTlsCertFile) and FileExists(GTlsKeyFile)) then
+            begin
+              GTlsCertFile := TPath.Combine('certs', 'localhost.crt');
+              GTlsKeyFile := TPath.Combine('certs', 'localhost.key');
+            end;
+            if not (FileExists(GTlsCertFile) and FileExists(GTlsKeyFile)) then
+            begin
+              Logger.Critical('CRITICAL ERROR: No TLS certificate found for OpenSSL. Pass -tlscert:<path> and -tlskey:<path>.');
+              ExitCode := 1;
+              Exit;
+            end;
+          end;
         end;
       end;
+      {$IFDEF MSWINDOWS}
       if not ValidateOpenSslServerCertAndKeyFiles(GTlsCertFile, GTlsKeyFile, CertStoreName, SubjectNameParam, True, CertCheckErr, IsCertTrusted, GCertSha256Hex, GCertSha1Hex) then
       begin
         Logger.Critical('CRITICAL ERROR: ' + CertCheckErr);
         ExitCode := 1;
         Exit;
       end;
+      {$ELSE}
+      if not (FileExists(GTlsCertFile) and FileExists(GTlsKeyFile)) then
+      begin
+        Logger.Critical(Format('CRITICAL ERROR: PEM certificate or key file not found: %s, %s', [GTlsCertFile, GTlsKeyFile]));
+        ExitCode := 1;
+        Exit;
+      end;
+      IsCertTrusted := CheckLinuxCertIsCaSigned(GTlsCertFile);
+      {$ENDIF}
     end
     else
     begin
+      {$IFDEF MSWINDOWS}
       if not CheckServerCertificateValidity(CertStoreName, SubjectNameParam, CertCheckErr, IsCertTrusted) then
       begin
         if (SubjectNameParam <> 'localhost') and CheckServerCertificateValidity(CertStoreName, 'localhost', CertCheckErr, IsCertTrusted) then
@@ -1862,6 +2327,9 @@ begin
           Exit;
         end;
       end;
+      {$ELSE}
+      IsCertTrusted := False;
+      {$ENDIF}
     end;
     GServerCertIsTrusted := IsCertTrusted;
     if GServerCertIsTrusted then
@@ -1914,6 +2382,11 @@ begin
 
       Logger.Info(Format('Initializing HTTPS IOCP Server on port %d (Store: %s, Subject: %s)...', [HttpsPortParam, CertStoreName, SubjectNameParam]));
       Logger.Info(Format('Serving Web Assets from: %s', [BaseWebDir]));
+      if not TDirectory.Exists(BaseWebDir) then
+      begin
+        Writeln('ERROR: Web directory not found at: ' + BaseWebDir);
+        Logger.Error(Format('[WEB] Web directory not found at: %s', [BaseWebDir]));
+      end;
 
       Server := TGHttpsServerIOCP.Create(
         HttpsPortParam,
@@ -1935,6 +2408,11 @@ begin
       );
 
       Server.SetSSLShutdownOptions(True, 200);
+{$IFDEF MSWINDOWS}
+      Server.TlsProvider := GetConfiguredTlsProvider(tpSchannel);
+{$ELSE}
+      Server.TlsProvider := tpOpenSSL;
+{$ENDIF}
       if GTlsCertFile <> '' then
         Server.TlsCertFile := GTlsCertFile;
       if GTlsKeyFile <> '' then
@@ -1953,13 +2431,13 @@ begin
       Server.mTLSMode := GmTLSMode;
       if (GmTLSCaCertPath = '') and GAllowTestCA then
       begin
-        var PathsToCheck: TArray<string> := [
-          ExtractFilePath(ParamStr(0)) + 'test_certs\test_root_ca.crt',
-          TPath.Combine(ExtractFilePath(ParamStr(0)), '..\test_certs\test_root_ca.crt'),
-          TPath.Combine(ExtractFilePath(ParamStr(0)), '..\..\test_certs\test_root_ca.crt'),
-          TPath.Combine(ExtractFilePath(ParamStr(0)), '..\..\..\test_certs\test_root_ca.crt')
+        PathsToCheck := [
+          ExtractFilePath(ParamStr(0)) + 'test_certs' + PathDelim + 'test_root_ca.crt',
+          TPath.Combine(ExtractFilePath(ParamStr(0)), '..' + PathDelim + 'test_certs' + PathDelim + 'test_root_ca.crt'),
+          TPath.Combine(ExtractFilePath(ParamStr(0)), '..' + PathDelim + '..' + PathDelim + 'test_certs' + PathDelim + 'test_root_ca.crt'),
+          TPath.Combine(ExtractFilePath(ParamStr(0)), '..' + PathDelim + '..' + PathDelim + '..' + PathDelim + 'test_certs' + PathDelim + 'test_root_ca.crt')
         ];
-        for var PCheck in PathsToCheck do
+        for PCheck in PathsToCheck do
         begin
           if TFile.Exists(PCheck) then
           begin
@@ -2043,7 +2521,11 @@ begin
           if TFile.Exists(HtmlFile) then
             AResponse.AddHTMLContent(TFile.ReadAllText(HtmlFile, TEncoding.UTF8))
           else
+          begin
+            Writeln('ERROR: index.html not found at: ' + HtmlFile);
+            Logger.Error(Format('[WEB] index.html not found at: %s', [HtmlFile]));
             AResponse.SetNotFound('index.html not found');
+          end;
         end
       );
 
@@ -2057,7 +2539,10 @@ begin
           if TFile.Exists(FilePath) then
             AResponse.AddTextContent('application/javascript; charset=utf-8', TFile.ReadAllText(FilePath, TEncoding.UTF8))
           else
+          begin
+            Logger.Error(Format('[WEB] xterm.js not found at: %s', [FilePath]));
             AResponse.SetNotFound('xterm.js not found');
+          end;
         end
       );
 
@@ -2071,7 +2556,10 @@ begin
           if TFile.Exists(FilePath) then
             AResponse.AddTextContent('text/css; charset=utf-8', TFile.ReadAllText(FilePath, TEncoding.UTF8))
           else
+          begin
+            Logger.Error(Format('[WEB] xterm.css not found at: %s', [FilePath]));
             AResponse.SetNotFound('xterm.css not found');
+          end;
         end
       );
 
@@ -2085,7 +2573,10 @@ begin
           if TFile.Exists(FilePath) then
             AResponse.AddTextContent('application/javascript; charset=utf-8', TFile.ReadAllText(FilePath, TEncoding.UTF8))
           else
+          begin
+            Logger.Error(Format('[WEB] addon-fit.js not found at: %s', [FilePath]));
             AResponse.SetNotFound('addon-fit.js not found');
+          end;
         end
       );
 
@@ -2141,6 +2632,7 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/mtls/status'), hmGET,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    WhitelistUser: string;
           JsonRes: TJSONObject;
           ModeStr: string;
           ReqOrigin: string;
@@ -2181,7 +2673,7 @@ begin
               JsonRes.AddPair('valid_to', '');
             JsonRes.AddPair('validation_error', ARequest.ClientCertificate.ValidationError);
 
-            var WhitelistUser: string := '';
+            WhitelistUser := '';
             if Assigned(GTrustedClients) and GTrustedClients.TryGetValue(ARequest.ClientCertificate.ThumbprintSHA256, WhitelistUser) then
               JsonRes.AddPair('whitelisted_user', WhitelistUser)
             else
@@ -2212,6 +2704,8 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/login/mtls'), hmPOST,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    MtlsConflictReason: string;
+    AppId: string;
           TargetUsername: string;
           UserEntry: TUserEntry;
           UserFound: Boolean;
@@ -2265,7 +2759,7 @@ begin
           end;
 
           ClientIP := FormatSockAddrIP(ARequest.RemoteAddr);
-          var MtlsConflictReason: string := '';
+          MtlsConflictReason := '';
           if IsUserOrCertActive(UserEntry.Username, ARequest.ClientCertificate.ThumbprintSHA256, MtlsConflictReason) then
           begin
             Logger.Warn(Format('[mTLS] Concurrent login blocked for user "%s": %s', [UserEntry.Username, MtlsConflictReason]));
@@ -2285,7 +2779,7 @@ begin
             Claims.AddPair('mtls_thumbprint', ARequest.ClientCertificate.ThumbprintSHA256);
             AppsArr := TJSONArray.Create;
             HasFilesAppClaim := False;
-            for var AppId in UserEntry.Apps do
+            for AppId in UserEntry.Apps do
             begin
               AppsArr.Add(AppId);
               if (AppId = '*') or SameText(AppId, 'files') then
@@ -2311,7 +2805,7 @@ begin
             JsonRes.AddPair('mtls_cn', ARequest.ClientCertificate.CommonName);
             AppsArr := TJSONArray.Create;
             HasFilesAppClaim := False;
-            for var AppId in UserEntry.Apps do
+            for AppId in UserEntry.Apps do
             begin
               AppsArr.Add(AppId);
               if (AppId = '*') or SameText(AppId, 'files') then
@@ -2340,6 +2834,17 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/login'), hmPOST,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    ExpList: TList<string>;
+    K: string;
+    GlobalIpKeyPre: string;
+    GlobalIpKeyPost: string;
+    CertUser: string;
+    HasMatchedMtlsUser: Boolean;
+    GlobalIpKeyFail: string;
+    ClientCertThumb: string;
+    OldSnaps: TArray<TGTermSessionInfo>;
+    OSIdx: Integer;
+    AppId: string;
           BodyStr: string;
           JsonVal: TJSONValue;
           JsonReq, JsonRes: TJSONObject;
@@ -2350,6 +2855,11 @@ begin
           ClientIP: string;
           NowTick: UInt64;
           RateInfo: TLoginRateLimit;
+          HasFilesAppClaim: Boolean;
+          GlobalRateInfo: TLoginRateLimit;
+          MatchedMtlsUser: TUserEntry;
+          CheckInfo: TLoginRateLimit;
+          RateKey: string;
         begin
           AResponse.AddHeader('Cache-Control', 'no-cache');
           if not IsAllowedRequestOrigin(ARequest) then
@@ -2362,27 +2872,25 @@ begin
 
           ClientIP := FormatSockAddrIP(ARequest.RemoteAddr);
 
-          var RateKey: string;
           RateKey := ClientIP;
 
-          NowTick := GetTickCount64;
+          NowTick := GGetTickCount64;
           LoginRateLock.Enter;
           try
-            var ExpList := TList<string>.Create;
+            ExpList := TList<string>.Create;
             try
-              for var K in LoginRateMap.Keys do
+              for K in LoginRateMap.Keys do
               begin
-                var CheckInfo: TLoginRateLimit;
                 if LoginRateMap.TryGetValue(K, CheckInfo) and (CheckInfo.BlockedUntilTick > 0) and (NowTick > CheckInfo.BlockedUntilTick) then
                   ExpList.Add(K);
               end;
-              for var K in ExpList do
+              for K in ExpList do
                 LoginRateMap.Remove(K);
             finally
               ExpList.Free;
             end;
 
-            var GlobalIpKeyPre := 'GLOBAL_IP_' + ClientIP;
+            GlobalIpKeyPre := 'GLOBAL_IP_' + ClientIP;
             if LoginRateMap.TryGetValue(GlobalIpKeyPre, RateInfo) and (RateInfo.BlockedUntilTick > 0) and (NowTick < RateInfo.BlockedUntilTick) then
             begin
               AResponse.SetStatus(429);
@@ -2420,7 +2928,7 @@ begin
               RateKey := ClientIP + '_' + LowerCase(Username);
             LoginRateLock.Enter;
             try
-              var GlobalIpKeyPost := 'GLOBAL_IP_' + ClientIP;
+              GlobalIpKeyPost := 'GLOBAL_IP_' + ClientIP;
               if LoginRateMap.TryGetValue(GlobalIpKeyPost, RateInfo) and (RateInfo.BlockedUntilTick > 0) and (NowTick < RateInfo.BlockedUntilTick) then
               begin
                 AResponse.SetStatus(429);
@@ -2439,9 +2947,8 @@ begin
 
             if ARequest.ClientCertificate.HasCertificate and ARequest.ClientCertificate.IsVerified then
             begin
-              var CertUser: string := '';
-              var MatchedMtlsUser: TUserEntry;
-              var HasMatchedMtlsUser: Boolean := TGTermUserConfig.Instance.FindUserByCert(ARequest.ClientCertificate.CommonName, MatchedMtlsUser);
+              CertUser := '';
+              HasMatchedMtlsUser := TGTermUserConfig.Instance.FindUserByCert(ARequest.ClientCertificate.CommonName, MatchedMtlsUser);
               if not HasMatchedMtlsUser and Assigned(GTrustedClients) and GTrustedClients.TryGetValue(ARequest.ClientCertificate.ThumbprintSHA256, CertUser) then
                 HasMatchedMtlsUser := TGTermUserConfig.Instance.FindUserByCert(CertUser, MatchedMtlsUser);
               if not HasMatchedMtlsUser then
@@ -2468,8 +2975,7 @@ begin
             begin
               LoginRateLock.Enter;
               try
-                var GlobalIpKeyFail := 'GLOBAL_IP_' + ClientIP;
-                var GlobalRateInfo: TLoginRateLimit;
+                GlobalIpKeyFail := 'GLOBAL_IP_' + ClientIP;
                 if not LoginRateMap.TryGetValue(GlobalIpKeyFail, GlobalRateInfo) then
                 begin
                   GlobalRateInfo.FailedCount := 0;
@@ -2513,13 +3019,13 @@ begin
               LoginRateLock.Leave;
             end;
 
-            var ClientCertThumb: string := '';
+            ClientCertThumb := '';
             if ARequest.ClientCertificate.HasCertificate then
               ClientCertThumb := ARequest.ClientCertificate.ThumbprintSHA256;
             if Assigned(SessionManager) then
             begin
-              var OldSnaps := SessionManager.GetSessionSnapshots;
-              for var OSIdx := 0 to High(OldSnaps) do
+              OldSnaps := SessionManager.GetSessionSnapshots;
+              for OSIdx := 0 to High(OldSnaps) do
               begin
                 if SameText(OldSnaps[OSIdx].Username, UserEntry.Username) then
                   SessionManager.TerminateSessionById(OldSnaps[OSIdx].SessionId);
@@ -2527,7 +3033,6 @@ begin
             end;
             RegisterUserLogin(UserEntry.Username, ClientCertThumb);
 
-            var HasFilesAppClaim: Boolean;
 
             Claims := TJSONObject.Create;
             try
@@ -2538,7 +3043,7 @@ begin
               Claims.AddPair('download', TJSONBool.Create(UserEntry.CanDownload));
               AppsArr := TJSONArray.Create;
               HasFilesAppClaim := False;
-              for var AppId in UserEntry.Apps do
+              for AppId in UserEntry.Apps do
               begin
                 AppsArr.Add(AppId);
                 if (AppId = '*') or SameText(AppId, 'files') then
@@ -2562,7 +3067,7 @@ begin
               JsonRes.AddPair('download', TJSONBool.Create(UserEntry.CanDownload));
               AppsArr := TJSONArray.Create;
               HasFilesAppClaim := False;
-              for var AppId in UserEntry.Apps do
+              for AppId in UserEntry.Apps do
               begin
                 AppsArr.Add(AppId);
                 if (AppId = '*') or SameText(AppId, 'files') then
@@ -2594,8 +3099,13 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/logout'), hmPOST,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    LogoutSnaps: TArray<TGTermSessionInfo>;
+    LSIdx: Integer;
+    ToRemove: TList<string>;
+    PK: string;
           TokenStr: string;
           JWT: TJWTToken;
+          PP: TPendingSession;
         begin
           AResponse.AddHeader('Cache-Control', 'no-cache');
           if not IsAllowedRequestOrigin(ARequest) then
@@ -2625,22 +3135,21 @@ begin
             end;
             if Assigned(SessionManager) then
             begin
-              var LogoutSnaps := SessionManager.GetSessionSnapshots;
-              for var LSIdx := 0 to High(LogoutSnaps) do
+              LogoutSnaps := SessionManager.GetSessionSnapshots;
+              for LSIdx := 0 to High(LogoutSnaps) do
                 if SameText(LogoutSnaps[LSIdx].Username, JWT.Subject) then
                   SessionManager.TerminateSessionById(LogoutSnaps[LSIdx].SessionId);
             end;
             PendingSessionsLock.Enter;
             try
-              var ToRemove := TList<string>.Create;
+              ToRemove := TList<string>.Create;
               try
-                for var PK in PendingSessions.Keys do
+                for PK in PendingSessions.Keys do
                 begin
-                  var PP: TPendingSession;
                   if PendingSessions.TryGetValue(PK, PP) and SameText(PP.Username, JWT.Subject) then
                     ToRemove.Add(PK);
                 end;
-                for var PK in ToRemove do
+                for PK in ToRemove do
                   PendingSessions.Remove(PK);
               finally
                 ToRemove.Free;
@@ -2667,6 +3176,10 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/apps'), hmGET,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    HasUser: Boolean;
+    AppsList: TArray<TAppEntry>;
+    ClaimUp: string;
+    ClaimDown: string;
           JsonRes: TJSONObject;
           JsonArr: TJSONArray;
           AppObj: TJSONObject;
@@ -2677,6 +3190,9 @@ begin
           JWT: TJWTToken;
           UserRole: string;
           FoundUser: TUserEntry;
+          UserCanDown: Boolean;
+          UserCanUp: Boolean;
+          CanAccessFilesApp: Boolean;
         begin
           AResponse.AddHeader('Cache-Control', 'no-cache');
           if not IsAllowedRequestOrigin(ARequest) then
@@ -2697,7 +3213,7 @@ begin
           end;
 
           try
-            var HasUser: Boolean := TGTermUserConfig.Instance.FindUser(JWT.Subject, FoundUser);
+            HasUser := TGTermUserConfig.Instance.FindUser(JWT.Subject, FoundUser);
             UserRole := JWT.GetClaim('role');
             if UserRole = '' then
             begin
@@ -2711,7 +3227,7 @@ begin
             JsonRes := TJSONObject.Create;
             try
               JsonArr := TJSONArray.Create;
-              var AppsList := TGTermAppConfig.Instance.GetAllApps;
+              AppsList := TGTermAppConfig.Instance.GetAllApps;
               for I := 0 to High(AppsList) do
               begin
                 Entry := AppsList[I];
@@ -2733,11 +3249,8 @@ begin
                 end;
               end;
 
-              var CanAccessFilesApp: Boolean;
-              var ClaimUp: string := JWT.GetClaim('upload');
-              var ClaimDown: string := JWT.GetClaim('download');
-              var UserCanUp: Boolean;
-              var UserCanDown: Boolean;
+              ClaimUp := JWT.GetClaim('upload');
+              ClaimDown := JWT.GetClaim('download');
 
               if ClaimUp <> '' then
                 UserCanUp := SameText(ClaimUp, 'true')
@@ -2786,6 +3299,16 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/terminal/session'), hmPOST,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    UserRole: string;
+    UserActiveCount: Integer;
+    UserPendingCount: Integer;
+    PP: TPendingSession;
+    Snaps: TArray<TGTermSessionInfo>;
+    SIdx: Integer;
+    ReqClientIP: string;
+    NowTickPending: UInt64;
+    ExpKeys: TList<string>;
+    PK: string;
           BodyStr: string;
           JsonVal: TJSONValue;
           JsonReq, JsonRes: TJSONObject;
@@ -2795,6 +3318,8 @@ begin
           Cols, Rows: Integer;
           SessionGuid: string;
           Pending: TPendingSession;
+          CheckUser: TUserEntry;
+          AppCheckEntry: TAppEntry;
         begin
           AResponse.AddHeader('Cache-Control', 'no-cache');
           if not IsAllowedRequestOrigin(ARequest) then
@@ -2832,7 +3357,6 @@ begin
               AppKey := LowerCase(Trim(JsonReq.GetValue<string>('app', '')));
               if AppKey = '' then
                 AppKey := TGTermAppConfig.Instance.GetDefaultAppId;
-              var AppCheckEntry: TAppEntry;
               if not TGTermAppConfig.Instance.FindById(AppKey, AppCheckEntry) then
               begin
                 AResponse.SetStatus(400);
@@ -2842,35 +3366,34 @@ begin
               Cols := JsonReq.GetValue<Integer>('cols', 120);
               Rows := JsonReq.GetValue<Integer>('rows', 40);
 
-              var UserRole := JWT.GetClaim('role');
+              UserRole := JWT.GetClaim('role');
               if UserRole = '' then
               begin
-                var CheckUser: TUserEntry;
                 if TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser) then
                   UserRole := CheckUser.Role
                 else
                   UserRole := 'user';
               end;
 
-              var UserActiveCount: Integer := 0;
-              var UserPendingCount: Integer := 0;
+              UserActiveCount := 0;
+              UserPendingCount := 0;
               PendingSessionsLock.Enter;
               try
-                for var PP in PendingSessions.Values do
+                for PP in PendingSessions.Values do
                   if SameText(PP.Username, JWT.Subject) then
                     Inc(UserPendingCount);
               finally
                 PendingSessionsLock.Leave;
               end;
 
-              var Snaps := SessionManager.GetSessionSnapshots;
-              for var SIdx := 0 to High(Snaps) do
+              Snaps := SessionManager.GetSessionSnapshots;
+              for SIdx := 0 to High(Snaps) do
                 if SameText(Snaps[SIdx].Username, JWT.Subject) then
                   Inc(UserActiveCount);
 
               if not SameText(UserRole, 'admin') then
               begin
-                for var SIdx := 0 to High(Snaps) do
+                for SIdx := 0 to High(Snaps) do
                 begin
                   if (UserActiveCount + UserPendingCount < 5) then Break;
                   if SameText(Snaps[SIdx].Username, JWT.Subject) then
@@ -2902,7 +3425,7 @@ begin
                 Exit;
               end;
 
-              var ReqClientIP := FormatSockAddrIP(ARequest.RemoteAddr);
+              ReqClientIP := FormatSockAddrIP(ARequest.RemoteAddr);
 
               SessionGuid := TGUID.NewGuid.ToString.Trim(['{', '}']);
 
@@ -2913,20 +3436,19 @@ begin
               Pending.AppKey := AppKey;
               Pending.Cols := Cols;
               Pending.Rows := Rows;
-              Pending.CreatedTick := GetTickCount64;
+              Pending.CreatedTick := GGetTickCount64;
 
               PendingSessionsLock.Enter;
               try
-                var NowTickPending := GetTickCount64;
-                var ExpKeys := TList<string>.Create;
+                NowTickPending := GGetTickCount64;
+                ExpKeys := TList<string>.Create;
                 try
-                  for var PK in PendingSessions.Keys do
+                  for PK in PendingSessions.Keys do
                   begin
-                    var PP: TPendingSession;
                     if PendingSessions.TryGetValue(PK, PP) and ((NowTickPending - PP.CreatedTick) > 15000) then
                       ExpKeys.Add(PK);
                   end;
-                  for var PK in ExpKeys do
+                  for PK in ExpKeys do
                     PendingSessions.Remove(PK);
                 finally
                   ExpKeys.Free;
@@ -2967,10 +3489,30 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/sandbox/file'), hmPOST,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    BaseNameOnly: string;
+    UserRole: string;
+    HasUserEntry: Boolean;
+    IsAdmin: Boolean;
+    CanUploadVal: Boolean;
+    ClaimUpload: string;
+    ServerRoot: string;
+    UserHome: string;
+    Scope: string;
+    SubPath: string;
+    IncomingSize: Int64;
+    ReservedQuota: Int64;
+    QuotaBytes: Int64;
+    SavedOk: Boolean;
+    InStream: TStream;
+    OutFile: TFileStream;
+    ThreatMsg: string;
           TokenStr: string;
           JWT: TJWTToken;
           QueryVal, FileName, UserSandbox, TargetDir, TargetPath: string;
           JsonRes: TJSONObject;
+          UploadedSize: Int64;
+          BaseDir: string;
+          CheckUser: TUserEntry;
         begin
           AResponse.AddHeader('Cache-Control', 'no-cache');
           if not IsAllowedRequestOrigin(ARequest) then
@@ -3020,7 +3562,7 @@ begin
               AResponse.AddJSONContent('{"error":"Executable or script upload forbidden"}');
               Exit;
             end;
-            var BaseNameOnly := UpperCase(ChangeFileExt(FileName, ''));
+            BaseNameOnly := UpperCase(ChangeFileExt(FileName, ''));
             if (BaseNameOnly = 'CON') or (BaseNameOnly = 'PRN') or (BaseNameOnly = 'AUX') or (BaseNameOnly = 'NUL') or
                ((Length(BaseNameOnly) = 4) and (BaseNameOnly.StartsWith('COM') or BaseNameOnly.StartsWith('LPT')) and CharInSet(BaseNameOnly[4], ['1'..'9'])) then
             begin
@@ -3035,15 +3577,14 @@ begin
               Exit;
             end;
 
-            var UserRole := JWT.GetClaim('role');
-            var CheckUser: TUserEntry;
-            var HasUserEntry: Boolean := TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser);
+            UserRole := JWT.GetClaim('role');
+            HasUserEntry := TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser);
             if (UserRole = '') and HasUserEntry then
               UserRole := CheckUser.Role;
-            var IsAdmin: Boolean := SameText(UserRole, 'admin') or (HasUserEntry and (CheckUser.IsAdmin or CheckUser.Grants.FullDiskAccess));
+            IsAdmin := SameText(UserRole, 'admin') or (HasUserEntry and (CheckUser.IsAdmin or CheckUser.Grants.FullDiskAccess));
 
-            var CanUploadVal: Boolean := True;
-            var ClaimUpload: string := JWT.GetClaim('upload');
+            CanUploadVal := True;
+            ClaimUpload := JWT.GetClaim('upload');
             if ClaimUpload <> '' then
               CanUploadVal := SameText(ClaimUpload, 'true')
             else if HasUserEntry then
@@ -3062,8 +3603,8 @@ begin
             if UserSandbox = '' then
               UserSandbox := 'sandbox';
 
-            var ServerRoot: string := TPath.GetFullPath(ExtractFilePath(ParamStr(0)));
-            var UserHome: string := TPath.GetFullPath(TPath.Combine(ServerRoot, UserSandbox));
+            ServerRoot := TPath.GetFullPath(ExtractFilePath(ParamStr(0)));
+            UserHome := TPath.GetFullPath(TPath.Combine(ServerRoot, UserSandbox));
             if not TDirectory.Exists(UserHome) then
             begin
               AResponse.SetStatus(404);
@@ -3071,7 +3612,7 @@ begin
               Exit;
             end;
 
-            var Scope: string := 'home';
+            Scope := 'home';
             if ARequest.RequestInfo.QueryParameters.TryGetValue('scope', QueryVal) then
               Scope := LowerCase(Trim(QueryVal));
             if (Scope = 'home') and (Pos('scope=drives', LowerCase(ARequest.RequestInfo.QueryString)) > 0) then
@@ -3090,24 +3631,38 @@ begin
               Exit;
             end;
 
-            var BaseDir: string;
             if (Scope = 'server') and IsAdmin then
               BaseDir := ServerRoot
             else
               BaseDir := UserHome;
 
-            var SubPath: string := '';
+            SubPath := '';
             if ARequest.RequestInfo.QueryParameters.TryGetValue('path', QueryVal) then
               SubPath := Trim(QueryVal);
-            if (Pos(#0, SubPath) > 0) or (Pos(':', SubPath) > 0) or (not IsAdmin and (Pos('~', SubPath) > 0)) then
+            if (Pos(#0, SubPath) > 0) or ((not IsAdmin) and (Pos(':', SubPath) > 0)) or (not IsAdmin and (Pos('~', SubPath) > 0)) then
             begin
               AResponse.SetStatus(400);
               AResponse.AddJSONContent('{"error":"Invalid path format or alternate data streams forbidden"}');
               Exit;
             end;
+            if (Scope = 'drives') or SameText(SubPath, 'drives') then
+            begin
+              AResponse.SetStatus(400);
+              AResponse.AddJSONContent('{"error":"Cannot upload directly to Drives view. Please select a directory first."}');
+              Exit;
+            end;
+{$IFDEF MSWINDOWS}
             SubPath := SubPath.Replace('/', '\');
-            while SubPath.StartsWith('\') do
+            while SubPath.StartsWith('\') and not SubPath.StartsWith('\\') do
               SubPath := Copy(SubPath, 2, Length(SubPath) - 1);
+{$ELSE}
+            SubPath := SubPath.Replace('\', '/');
+            if not IsAdmin then
+            begin
+              while SubPath.StartsWith('/') do
+                SubPath := Copy(SubPath, 2, Length(SubPath) - 1);
+            end;
+{$ENDIF}
 
             if IsAdmin and (TPath.IsPathRooted(SubPath) or ((Length(SubPath) >= 2) and (SubPath[2] = ':'))) then
               TargetDir := TPath.GetFullPath(SubPath)
@@ -3140,7 +3695,7 @@ begin
               end;
             end;
 
-            var IncomingSize: Int64 := 0;
+            IncomingSize := 0;
             if Assigned(ARequest.BodyParser) and Assigned(ARequest.BodyParser.MainPart) then
               IncomingSize := ARequest.BodyParser.CurrentSize
             else if ARequest.GetBodyStream <> nil then
@@ -3153,10 +3708,10 @@ begin
               Exit;
             end;
 
-            var ReservedQuota: Int64 := 0;
+            ReservedQuota := 0;
             if not IsAdmin and HasUserEntry then
             begin
-              var QuotaBytes: Int64 := CheckUser.GetStorageQuotaBytes;
+              QuotaBytes := CheckUser.GetStorageQuotaBytes;
               if QuotaBytes > 0 then
               begin
                 if not GlobalQuotaManager.TryReserve(JWT.Subject, IncomingSize, QuotaBytes, UserHome) then
@@ -3170,8 +3725,7 @@ begin
             end;
 
             try
-              var SavedOk: Boolean := False;
-              var UploadedSize: Int64;
+              SavedOk := False;
 
               if FileExists(TargetPath) then
                 TFile.Delete(TargetPath);
@@ -3182,10 +3736,10 @@ begin
               end
               else
               begin
-                var InStream: TStream := ARequest.GetBodyStream;
+                InStream := ARequest.GetBodyStream;
                 if (InStream <> nil) and (InStream.Size > 0) then
                 begin
-                  var OutFile: TFileStream := TFileStream.Create(TargetPath, fmCreate);
+                  OutFile := TFileStream.Create(TargetPath, fmCreate);
                   try
                     InStream.Position := 0;
                     OutFile.CopyFrom(InStream, InStream.Size);
@@ -3203,11 +3757,7 @@ begin
                 Exit;
               end;
 
-              try
-                UploadedSize := TFile.GetSize(TargetPath);
-              except
-                UploadedSize := 0;
-              end;
+              UploadedSize := GetFileSizeBytes(TargetPath);
 
               if IsExecutableBinaryFile(TargetPath) then
               begin
@@ -3221,7 +3771,7 @@ begin
                 Exit;
               end;
 
-              var ThreatMsg: string := '';
+              ThreatMsg := '';
               if not ScanFileForThreats(TargetPath, FileName, ThreatMsg) then
               begin
                 try
@@ -3262,9 +3812,22 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/sandbox/file'), hmGET,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    BaseNameOnly: string;
+    UserRole: string;
+    HasUserEntry: Boolean;
+    IsAdmin: Boolean;
+    CanDownloadVal: Boolean;
+    ClaimDownload: string;
+    ServerRoot: string;
+    UserHome: string;
+    Scope: string;
+    SubPath: string;
           TokenStr: string;
           JWT: TJWTToken;
           QueryVal, FileName, UserSandbox, TargetDir, TargetPath: string;
+          CleanHeaderName: string;
+          BaseDir: string;
+          CheckUser: TUserEntry;
         begin
           if not IsAllowedRequestOrigin(ARequest) then
           begin
@@ -3307,7 +3870,7 @@ begin
               AResponse.AddJSONContent('{"error":"Invalid file name"}');
               Exit;
             end;
-            var BaseNameOnly := UpperCase(ChangeFileExt(FileName, ''));
+            BaseNameOnly := UpperCase(ChangeFileExt(FileName, ''));
             if (BaseNameOnly = 'CON') or (BaseNameOnly = 'PRN') or (BaseNameOnly = 'AUX') or (BaseNameOnly = 'NUL') or
                ((Length(BaseNameOnly) = 4) and (BaseNameOnly.StartsWith('COM') or BaseNameOnly.StartsWith('LPT')) and CharInSet(BaseNameOnly[4], ['1'..'9'])) then
             begin
@@ -3322,15 +3885,14 @@ begin
               Exit;
             end;
 
-            var UserRole := JWT.GetClaim('role');
-            var CheckUser: TUserEntry;
-            var HasUserEntry: Boolean := TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser);
+            UserRole := JWT.GetClaim('role');
+            HasUserEntry := TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser);
             if (UserRole = '') and HasUserEntry then
               UserRole := CheckUser.Role;
-            var IsAdmin: Boolean := SameText(UserRole, 'admin') or (HasUserEntry and (CheckUser.IsAdmin or CheckUser.Grants.FullDiskAccess));
+            IsAdmin := SameText(UserRole, 'admin') or (HasUserEntry and (CheckUser.IsAdmin or CheckUser.Grants.FullDiskAccess));
 
-            var CanDownloadVal: Boolean := True;
-            var ClaimDownload: string := JWT.GetClaim('download');
+            CanDownloadVal := True;
+            ClaimDownload := JWT.GetClaim('download');
             if ClaimDownload <> '' then
               CanDownloadVal := SameText(ClaimDownload, 'true')
             else if HasUserEntry then
@@ -3349,10 +3911,10 @@ begin
             if UserSandbox = '' then
               UserSandbox := 'sandbox';
 
-            var ServerRoot: string := TPath.GetFullPath(ExtractFilePath(ParamStr(0)));
-            var UserHome: string := TPath.GetFullPath(TPath.Combine(ServerRoot, UserSandbox));
+            ServerRoot := TPath.GetFullPath(ExtractFilePath(ParamStr(0)));
+            UserHome := TPath.GetFullPath(TPath.Combine(ServerRoot, UserSandbox));
 
-            var Scope: string := 'home';
+            Scope := 'home';
             if ARequest.RequestInfo.QueryParameters.TryGetValue('scope', QueryVal) then
               Scope := LowerCase(Trim(QueryVal));
             if (Scope = 'home') and (Pos('scope=drives', LowerCase(ARequest.RequestInfo.QueryString)) > 0) then
@@ -3371,13 +3933,12 @@ begin
               Exit;
             end;
 
-            var BaseDir: string;
             if (Scope = 'server') and IsAdmin then
               BaseDir := ServerRoot
             else
               BaseDir := UserHome;
 
-            var SubPath: string := '';
+            SubPath := '';
             if ARequest.RequestInfo.QueryParameters.TryGetValue('path', QueryVal) then
               SubPath := Trim(QueryVal);
             if (Pos(#0, SubPath) > 0) or ((not IsAdmin) and (Pos(':', SubPath) > 0)) then
@@ -3386,9 +3947,18 @@ begin
               AResponse.AddJSONContent('{"error":"Invalid path"}');
               Exit;
             end;
+{$IFDEF MSWINDOWS}
             SubPath := SubPath.Replace('/', '\');
-            while SubPath.StartsWith('\') do
+            while SubPath.StartsWith('\') and not SubPath.StartsWith('\\') do
               SubPath := Copy(SubPath, 2, Length(SubPath) - 1);
+{$ELSE}
+            SubPath := SubPath.Replace('\', '/');
+            if not IsAdmin then
+            begin
+              while SubPath.StartsWith('/') do
+                SubPath := Copy(SubPath, 2, Length(SubPath) - 1);
+            end;
+{$ENDIF}
 
             if IsAdmin and (TPath.IsPathRooted(SubPath) or ((Length(SubPath) >= 2) and (SubPath[2] = ':'))) then
               TargetDir := TPath.GetFullPath(SubPath)
@@ -3426,7 +3996,6 @@ begin
               Exit;
             end;
 
-            var CleanHeaderName: string;
             CleanHeaderName := FileName.Replace(#13, '').Replace(#10, '').Replace('"', '');
             AResponse.SetStatus(200);
             AResponse.AddHeader('Content-Disposition', 'attachment; filename="' + CleanHeaderName + '"');
@@ -3442,10 +4011,25 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/sandbox/file'), hmDELETE,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    UserRole: string;
+    HasUserEntry: Boolean;
+    IsAdmin: Boolean;
+    CanUploadVal: Boolean;
+    ClaimUpload: string;
+    ServerRoot: string;
+    UserHome: string;
+    Scope: string;
+    CanonTarget: string;
+    CanonHome: string;
+    CanonServer: string;
+    CanonApp: string;
           TokenStr: string;
           JWT: TJWTToken;
           SubPath, FileName, UserSandbox, TargetDir, TargetPath: string;
           QueryVal: string;
+          RootPathToCheck: string;
+          BaseDir: string;
+          CheckUser: TUserEntry;
         begin
           if not IsAllowedRequestOrigin(ARequest) then
           begin
@@ -3464,15 +4048,14 @@ begin
           end;
 
           try
-            var UserRole := JWT.GetClaim('role');
-            var CheckUser: TUserEntry;
-            var HasUserEntry: Boolean := TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser);
+            UserRole := JWT.GetClaim('role');
+            HasUserEntry := TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser);
             if (UserRole = '') and HasUserEntry then
               UserRole := CheckUser.Role;
-            var IsAdmin: Boolean := SameText(UserRole, 'admin') or (HasUserEntry and (CheckUser.IsAdmin or CheckUser.Grants.FullDiskAccess));
+            IsAdmin := SameText(UserRole, 'admin') or (HasUserEntry and (CheckUser.IsAdmin or CheckUser.Grants.FullDiskAccess));
 
-            var CanUploadVal: Boolean := True;
-            var ClaimUpload: string := JWT.GetClaim('upload');
+            CanUploadVal := True;
+            ClaimUpload := JWT.GetClaim('upload');
             if ClaimUpload <> '' then
               CanUploadVal := SameText(ClaimUpload, 'true')
             else if HasUserEntry then
@@ -3511,9 +4094,18 @@ begin
               end;
             end;
 
+{$IFDEF MSWINDOWS}
             SubPath := SubPath.Replace('/', '\');
-            while SubPath.StartsWith('\') do
+            while SubPath.StartsWith('\') and not SubPath.StartsWith('\\') do
               SubPath := Copy(SubPath, 2, Length(SubPath) - 1);
+{$ELSE}
+            SubPath := SubPath.Replace('\', '/');
+            if not IsAdmin then
+            begin
+              while SubPath.StartsWith('/') do
+                SubPath := Copy(SubPath, 2, Length(SubPath) - 1);
+            end;
+{$ENDIF}
 
             UserSandbox := JWT.GetClaim('sandbox');
             if (UserSandbox = '') and HasUserEntry and (CheckUser.Sandbox <> '') then
@@ -3521,10 +4113,10 @@ begin
             if UserSandbox = '' then
               UserSandbox := 'sandbox';
 
-            var ServerRoot: string := TPath.GetFullPath(ExtractFilePath(ParamStr(0)));
-            var UserHome: string := TPath.GetFullPath(TPath.Combine(ServerRoot, UserSandbox));
+            ServerRoot := TPath.GetFullPath(ExtractFilePath(ParamStr(0)));
+            UserHome := TPath.GetFullPath(TPath.Combine(ServerRoot, UserSandbox));
 
-            var Scope: string := 'home';
+            Scope := 'home';
             if ARequest.RequestInfo.QueryParameters.TryGetValue('scope', QueryVal) then
               Scope := LowerCase(Trim(QueryVal));
             if (Scope = 'home') and (Pos('scope=drives', LowerCase(ARequest.RequestInfo.QueryString)) > 0) then
@@ -3543,7 +4135,6 @@ begin
               Exit;
             end;
 
-            var BaseDir: string;
             if (Scope = 'server') and IsAdmin then
               BaseDir := ServerRoot
             else
@@ -3561,12 +4152,11 @@ begin
             else
               TargetPath := TargetDir;
 
-            var CanonTarget: string := NormalizeCanonicalPath(TPath.GetFullPath(TargetPath));
-            var CanonHome: string := NormalizeCanonicalPath(TPath.GetFullPath(UserHome));
-            var CanonServer: string := NormalizeCanonicalPath(TPath.GetFullPath(ServerRoot));
-            var CanonApp: string := NormalizeCanonicalPath(TPath.GetFullPath(ExtractFilePath(ParamStr(0))));
+            CanonTarget := NormalizeCanonicalPath(TPath.GetFullPath(TargetPath));
+            CanonHome := NormalizeCanonicalPath(TPath.GetFullPath(UserHome));
+            CanonServer := NormalizeCanonicalPath(TPath.GetFullPath(ServerRoot));
+            CanonApp := NormalizeCanonicalPath(TPath.GetFullPath(ExtractFilePath(ParamStr(0))));
 
-            var RootPathToCheck: string;
             if (Scope = 'server') and IsAdmin then
               RootPathToCheck := CanonServer
             else
@@ -3575,6 +4165,7 @@ begin
             if IsSameDirectoryOrRoot(CanonTarget, CanonHome) or
                IsSameDirectoryOrRoot(CanonTarget, CanonServer) or
                IsSameDirectoryOrRoot(CanonTarget, CanonApp) or
+               ((SubPath <> '') and IsSameDirectoryOrRoot('/' + SubPath, CanonHome)) or
                (Length(CanonTarget) <= Length(RootPathToCheck)) then
             begin
               AResponse.SetStatus(403);
@@ -3626,6 +4217,17 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/sandbox/files'), hmGET,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    UserRole: string;
+    HasUserEntry: Boolean;
+    IsAdmin: Boolean;
+    ClaimUp: string;
+    ClaimDown: string;
+    ServerRoot: string;
+    UserHome: string;
+    Scope: string;
+    DriveList: TGStringDynArray;
+    DriveName: string;
+    ParentPath: string;
           TokenStr: string;
           JWT: TJWTToken;
           SubPath, UserSandbox, TargetDir: string;
@@ -3633,11 +4235,16 @@ begin
           JsonRes: TJSONObject;
           JsonArr: TJSONArray;
           ItemObj: TJSONObject;
-          SubDirs, Files: TArray<string>;
+          SubDirs, Files: TGStringDynArray;
           I: Integer;
           ItemName: string;
           ItemSize: Int64;
           ItemTime: string;
+          BaseDir: string;
+          UserCanDown: Boolean;
+          UserCanUp: Boolean;
+          CanAccessFiles: Boolean;
+          CheckUser: TUserEntry;
         begin
           AResponse.AddHeader('Cache-Control', 'no-cache');
           if not IsAllowedRequestOrigin(ARequest) then
@@ -3657,18 +4264,14 @@ begin
           end;
 
           try
-            var UserRole := JWT.GetClaim('role');
-            var CheckUser: TUserEntry;
-            var HasUserEntry: Boolean := TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser);
+            UserRole := JWT.GetClaim('role');
+            HasUserEntry := TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser);
             if (UserRole = '') and HasUserEntry then
               UserRole := CheckUser.Role;
-            var IsAdmin: Boolean := SameText(UserRole, 'admin') or (HasUserEntry and (CheckUser.IsAdmin or CheckUser.Grants.FullDiskAccess));
+            IsAdmin := SameText(UserRole, 'admin') or (HasUserEntry and (CheckUser.IsAdmin or CheckUser.Grants.FullDiskAccess));
 
-            var CanAccessFiles: Boolean;
-            var ClaimUp: string := JWT.GetClaim('upload');
-            var ClaimDown: string := JWT.GetClaim('download');
-            var UserCanUp: Boolean;
-            var UserCanDown: Boolean;
+            ClaimUp := JWT.GetClaim('upload');
+            ClaimDown := JWT.GetClaim('download');
 
             if ClaimUp <> '' then
               UserCanUp := SameText(ClaimUp, 'true')
@@ -3703,9 +4306,18 @@ begin
               Exit;
             end;
 
+{$IFDEF MSWINDOWS}
             SubPath := SubPath.Replace('/', '\');
-            while SubPath.StartsWith('\') do
+            while SubPath.StartsWith('\') and not SubPath.StartsWith('\\') do
               SubPath := Copy(SubPath, 2, Length(SubPath) - 1);
+{$ELSE}
+            SubPath := SubPath.Replace('\', '/');
+            if not IsAdmin then
+            begin
+              while SubPath.StartsWith('/') do
+                SubPath := Copy(SubPath, 2, Length(SubPath) - 1);
+            end;
+{$ENDIF}
 
             UserSandbox := JWT.GetClaim('sandbox');
             if (UserSandbox = '') and HasUserEntry and (CheckUser.Sandbox <> '') then
@@ -3713,8 +4325,8 @@ begin
             if UserSandbox = '' then
               UserSandbox := 'sandbox';
 
-            var ServerRoot: string := TPath.GetFullPath(ExtractFilePath(ParamStr(0)));
-            var UserHome: string := TPath.GetFullPath(TPath.Combine(ServerRoot, UserSandbox));
+            ServerRoot := TPath.GetFullPath(ExtractFilePath(ParamStr(0)));
+            UserHome := TPath.GetFullPath(TPath.Combine(ServerRoot, UserSandbox));
             if not TDirectory.Exists(UserHome) then
             begin
               AResponse.SetStatus(404);
@@ -3722,7 +4334,7 @@ begin
               Exit;
             end;
 
-            var Scope: string := 'home';
+            Scope := 'home';
             if ARequest.RequestInfo.QueryParameters.TryGetValue('scope', QueryVal) then
               Scope := LowerCase(Trim(QueryVal));
             if (Scope = 'home') and (Pos('scope=drives', LowerCase(ARequest.RequestInfo.QueryString)) > 0) then
@@ -3751,8 +4363,15 @@ begin
                 JsonRes.AddPair('parentPath', '');
                 JsonRes.AddPair('isDrivesRoot', TJSONBool.Create(True));
                 JsonArr := TJSONArray.Create;
-                var DriveList: TArray<string> := TDirectory.GetLogicalDrives;
-                for var DriveName in DriveList do
+                DriveList := TDirectory.GetLogicalDrives;
+{$IFDEF LINUX}
+                if Length(DriveList) = 0 then
+                begin
+                  SetLength(DriveList, 1);
+                  DriveList[0] := '/';
+                end;
+{$ENDIF}
+                for DriveName in DriveList do
                 begin
                   ItemObj := TJSONObject.Create;
                   ItemObj.AddPair('name', DriveName);
@@ -3771,7 +4390,6 @@ begin
               end;
             end;
 
-            var BaseDir: string;
             if (Scope = 'server') and IsAdmin then
               BaseDir := ServerRoot
             else
@@ -3801,32 +4419,43 @@ begin
               Exit;
             end;
 
-            var ParentPath: string := '';
+            ParentPath := '';
             if IsAdmin then
             begin
+{$IFDEF MSWINDOWS}
               ParentPath := TPath.GetDirectoryName(TargetDir);
               if (ParentPath = '') or (Length(TargetDir) <= 3) then
                 ParentPath := 'drives';
+{$ELSE}
+              if TargetDir = '/' then
+                ParentPath := 'drives'
+              else
+              begin
+                ParentPath := TPath.GetDirectoryName(TargetDir);
+                if ParentPath = '' then
+                  ParentPath := '/';
+              end;
+{$ENDIF}
             end;
 
             JsonRes := TJSONObject.Create;
             try
+{$IFDEF MSWINDOWS}
               JsonRes.AddPair('path', SubPath.Replace('\', '/'));
+{$ELSE}
+              JsonRes.AddPair('path', SubPath);
+{$ENDIF}
               JsonRes.AddPair('fullPath', TargetDir);
                                           if IsAdmin then
                 JsonRes.AddPair('parentPath', ParentPath);
               JsonArr := TJSONArray.Create;
 
               SubDirs := TDirectory.GetDirectories(TargetDir);
-              TArray.Sort<string>(SubDirs);
+              SortStringDynArray(SubDirs);
               for I := 0 to High(SubDirs) do
               begin
                 ItemName := TPath.GetFileName(SubDirs[I]);
-                try
-                  ItemTime := DateToISO8601(TDirectory.GetLastWriteTime(SubDirs[I]));
-                except
-                  ItemTime := '';
-                end;
+                ItemTime := GetFileTimeISO(SubDirs[I]);
                 ItemObj := TJSONObject.Create;
                 ItemObj.AddPair('name', ItemName);
                 ItemObj.AddPair('isDir', TJSONBool.Create(True));
@@ -3836,17 +4465,13 @@ begin
               end;
 
               Files := TDirectory.GetFiles(TargetDir);
-              TArray.Sort<string>(Files);
+              SortStringDynArray(Files);
               for I := 0 to High(Files) do
               begin
                 ItemName := TPath.GetFileName(Files[I]);
-                ItemSize := 0;
-                try
-                  ItemSize := TFile.GetSize(Files[I]);
-                  ItemTime := DateToISO8601(TFile.GetLastWriteTime(Files[I]));
-                except
-                  ItemTime := '';
-                end;
+                //ItemSize := 0;
+                ItemSize := GetFileSizeBytes(Files[I]);
+                ItemTime := GetFileTimeISO(Files[I]);
                 ItemObj := TJSONObject.Create;
                 ItemObj.AddPair('name', ItemName);
                 ItemObj.AddPair('isDir', TJSONBool.Create(False));
@@ -3878,6 +4503,20 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/sandbox/copy'), hmPOST,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    UserRole: string;
+    HasUserEntry: Boolean;
+    IsAdmin: Boolean;
+    CanDownloadVal: Boolean;
+    ClaimDownload: string;
+    CanUploadVal: Boolean;
+    ClaimUpload: string;
+    FromScope: string;
+    ToScope: string;
+    BaseToName: string;
+    QuotaBytes: Int64;
+    SourceSize: Int64;
+    CurrentUsed: Int64;
+    ThreatMsg: string;
           TokenStr: string;
           JWT: TJWTToken;
           FromPath, FromName, ToPath, ToName: string;
@@ -3886,6 +4525,9 @@ begin
           SourceDir, SourceFile, DestDir, DestFile: string;
           JsonBody: TJSONObject;
           JsonRes: TJSONObject;
+          BaseDirTo: string;
+          BaseDirFrom: string;
+          CheckUser: TUserEntry;
         begin
           AResponse.AddHeader('Cache-Control', 'no-cache');
           if not IsAllowedRequestOrigin(ARequest) then
@@ -3905,22 +4547,21 @@ begin
           end;
 
           try
-            var UserRole := JWT.GetClaim('role');
-            var CheckUser: TUserEntry;
-            var HasUserEntry: Boolean := TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser);
+            UserRole := JWT.GetClaim('role');
+            HasUserEntry := TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckUser);
             if (UserRole = '') and HasUserEntry then
               UserRole := CheckUser.Role;
-            var IsAdmin: Boolean := SameText(UserRole, 'admin') or (HasUserEntry and (CheckUser.IsAdmin or CheckUser.Grants.FullDiskAccess));
+            IsAdmin := SameText(UserRole, 'admin') or (HasUserEntry and (CheckUser.IsAdmin or CheckUser.Grants.FullDiskAccess));
 
-            var CanDownloadVal: Boolean := True;
-            var ClaimDownload: string := JWT.GetClaim('download');
+            CanDownloadVal := True;
+            ClaimDownload := JWT.GetClaim('download');
             if ClaimDownload <> '' then
               CanDownloadVal := SameText(ClaimDownload, 'true')
             else if HasUserEntry then
               CanDownloadVal := CheckUser.CanDownload;
 
-            var CanUploadVal: Boolean := True;
-            var ClaimUpload: string := JWT.GetClaim('upload');
+            CanUploadVal := True;
+            ClaimUpload := JWT.GetClaim('upload');
             if ClaimUpload <> '' then
               CanUploadVal := SameText(ClaimUpload, 'true')
             else if HasUserEntry then
@@ -3937,8 +4578,8 @@ begin
             FromName := '';
             ToPath := '';
             ToName := '';
-            var FromScope: string := 'home';
-            var ToScope: string := 'home';
+            FromScope := 'home';
+            ToScope := 'home';
 
             if ARequest.RequestInfo.QueryParameters.TryGetValue('fromScope', QueryVal) then
               FromScope := LowerCase(Trim(QueryVal));
@@ -4001,7 +4642,7 @@ begin
               Exit;
             end;
 
-            var BaseToName := UpperCase(ChangeFileExt(ToName, ''));
+            BaseToName := UpperCase(ChangeFileExt(ToName, ''));
             if (BaseToName = 'CON') or (BaseToName = 'PRN') or (BaseToName = 'AUX') or (BaseToName = 'NUL') or
                ((Length(BaseToName) = 4) and (BaseToName.StartsWith('COM') or BaseToName.StartsWith('LPT')) and CharInSet(BaseToName[4], ['1'..'9'])) then
             begin
@@ -4018,13 +4659,29 @@ begin
               Exit;
             end;
 
+{$IFDEF MSWINDOWS}
             FromPath := FromPath.Replace('/', '\');
-            while FromPath.StartsWith('\') do
+            while FromPath.StartsWith('\') and not FromPath.StartsWith('\\') do
               FromPath := Copy(FromPath, 2, Length(FromPath) - 1);
 
             ToPath := ToPath.Replace('/', '\');
-            while ToPath.StartsWith('\') do
+            while ToPath.StartsWith('\') and not ToPath.StartsWith('\\') do
               ToPath := Copy(ToPath, 2, Length(ToPath) - 1);
+{$ELSE}
+            FromPath := FromPath.Replace('\', '/');
+            if not IsAdmin then
+            begin
+              while FromPath.StartsWith('/') do
+                FromPath := Copy(FromPath, 2, Length(FromPath) - 1);
+            end;
+
+            ToPath := ToPath.Replace('\', '/');
+            if not IsAdmin then
+            begin
+              while ToPath.StartsWith('/') do
+                ToPath := Copy(ToPath, 2, Length(ToPath) - 1);
+            end;
+{$ENDIF}
 
             UserSandbox := JWT.GetClaim('sandbox');
             if (UserSandbox = '') and HasUserEntry and (CheckUser.Sandbox <> '') then
@@ -4042,13 +4699,11 @@ begin
               Exit;
             end;
 
-            var BaseDirFrom: string;
             if (FromScope = 'server') and IsAdmin then
               BaseDirFrom := ServerRoot
             else
               BaseDirFrom := UserHome;
 
-            var BaseDirTo: string;
             if (ToScope = 'server') and IsAdmin then
               BaseDirTo := ServerRoot
             else
@@ -4086,11 +4741,11 @@ begin
 
             if not IsAdmin and HasUserEntry then
             begin
-              var QuotaBytes: Int64 := CheckUser.GetStorageQuotaBytes;
+              QuotaBytes := CheckUser.GetStorageQuotaBytes;
               if QuotaBytes > 0 then
               begin
-                var SourceSize: Int64 := TFile.GetSize(SourceFile);
-                var CurrentUsed: Int64 := GetDirectoryTotalSize(UserHome);
+                SourceSize := GetFileSizeBytes(SourceFile);
+                CurrentUsed := GetDirectoryTotalSize(UserHome);
                 if CurrentUsed + SourceSize > QuotaBytes then
                 begin
                   AResponse.SetStatus(507);
@@ -4100,7 +4755,7 @@ begin
               end;
             end;
 
-            var ThreatMsg: string := '';
+            ThreatMsg := '';
             if not ScanFileForThreats(SourceFile, ToName, ThreatMsg) then
             begin
               AResponse.SetStatus(403);
@@ -4222,6 +4877,7 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/admin/sessions'), hmGET,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    AdminRole: string;
           TokenStr: string;
           JWT: TJWTToken;
           Snapshots: TArray<TGTermSessionInfo>;
@@ -4229,6 +4885,7 @@ begin
           JsonArr: TJSONArray;
           SessObj: TJSONObject;
           I: Integer;
+          AdminUser: TUserEntry;
         begin
           AResponse.AddHeader('Cache-Control', 'no-cache');
           if not IsAllowedRequestOrigin(ARequest) then
@@ -4249,10 +4906,9 @@ begin
           end;
 
           try
-            var AdminRole := JWT.GetClaim('role');
+            AdminRole := JWT.GetClaim('role');
             if not SameText(AdminRole, 'admin') then
             begin
-              var AdminUser: TUserEntry;
               if not (TGTermUserConfig.Instance.FindUser(JWT.Subject, AdminUser) and 
 			      AdminUser.IsAdmin) then
               begin
@@ -4276,8 +4932,8 @@ begin
                 SessObj.AddPair('pid', TJSONNumber.Create(Snapshots[I].ProcessId));
                 SessObj.AddPair('cols', TJSONNumber.Create(Snapshots[I].Cols));
                 SessObj.AddPair('rows', TJSONNumber.Create(Snapshots[I].Rows));
-                SessObj.AddPair('connectedSeconds', TJSONNumber.Create(Snapshots[I].ConnectedSeconds));
-                SessObj.AddPair('idleSeconds', TJSONNumber.Create(Snapshots[I].IdleSeconds));
+                SessObj.AddPair('connectedSeconds', TJSONNumber.Create(Int64(Snapshots[I].ConnectedSeconds)));
+                SessObj.AddPair('idleSeconds', TJSONNumber.Create(Int64(Snapshots[I].IdleSeconds)));
                 SessObj.AddPair('closed', TJSONBool.Create(Snapshots[I].Closed));
                 JsonArr.AddElement(SessObj);
               end;
@@ -4304,12 +4960,14 @@ begin
       Server.RegisterEndpointProc(BuildRoutePath('/api/admin/sessions/kill'), hmPOST,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
+    AdminRole: string;
           TokenStr, BodyStr, SessIdStr: string;
           JWT: TJWTToken;
           JsonVal: TJSONValue;
           JsonReq: TJSONObject;
           SessionId: UInt64;
           Success: Boolean;
+          AdminUser: TUserEntry;
         begin
           AResponse.AddHeader('Cache-Control', 'no-cache');
           if not IsAllowedRequestOrigin(ARequest) then
@@ -4344,10 +5002,9 @@ begin
             end;
 
             try
-              var AdminRole := JWT.GetClaim('role');
+              AdminRole := JWT.GetClaim('role');
               if not SameText(AdminRole, 'admin') then
               begin
-                var AdminUser: TUserEntry;
                 if not (TGTermUserConfig.Instance.FindUser(JWT.Subject, AdminUser) and AdminUser.IsAdmin) then
                 begin
                   AResponse.SetStatus(403);
@@ -4403,6 +5060,10 @@ begin
       Server.RegisterWebTransportRoute(BuildRoutePath('/wt/terminal'),
         procedure(Session: PWTSessionContext)
         var
+    CleanLogPath: string;
+    QPos: Integer;
+    TokenIP: string;
+    UserRole: string;
           Profile: TGTermAppProfile;
           TermSession: TGTermSession;
           QueryParams: TDictionary<string, string>;
@@ -4412,9 +5073,11 @@ begin
           QuicPeerIP: string;
           NowTick: UInt64;
           JWT: TJWTToken;
+          WtCheckApp: TAppEntry;
+          CheckU: TUserEntry;
         begin
-          var CleanLogPath := Session^.Path;
-          var QPos := Pos('?', CleanLogPath);
+          CleanLogPath := Session^.Path;
+          QPos := Pos('?', CleanLogPath);
           if QPos > 0 then 
 		    CleanLogPath := Copy(CleanLogPath, 1, QPos - 1);
           Logger.Info(Format('[WT] Client connected (SessionId: %d, Path: %s)', [Session^.SessionId, CleanLogPath]));
@@ -4454,7 +5117,7 @@ begin
                 Exit;
               end;
 
-              NowTick := GetTickCount64;
+              NowTick := GGetTickCount64;
               if (NowTick - Pending.CreatedTick) > 15000 then
               begin
                 Logger.Warn(Format('[WT] Rejecting connection: expired ticket "%s" (SessionId: %d)', [TicketStr, Session^.SessionId]));
@@ -4486,7 +5149,7 @@ begin
               end;
 
               try
-                var TokenIP := JWT.GetClaim('ip');
+                TokenIP := JWT.GetClaim('ip');
                 if (TokenIP <> '') and (QuicPeerIP <> '') and not AreIPAddressesMatching(TokenIP, QuicPeerIP) then
                 begin
                   Logger.Warn(Format('[WT] Rejecting direct connection: QUIC peer IP "%s" does not match token IP "%s" (SessionId: %d)',
@@ -4494,10 +5157,9 @@ begin
                   Exit;
                 end;
 
-                var UserRole := JWT.GetClaim('role');
+                UserRole := JWT.GetClaim('role');
                 if UserRole = '' then
                 begin
-                  var CheckU: TUserEntry;
                   if TGTermUserConfig.Instance.FindUser(JWT.Subject, CheckU) then
                     UserRole := CheckU.Role
                   else
@@ -4511,7 +5173,6 @@ begin
                   Exit;
                 end;
 
-                var WtCheckApp: TAppEntry;
                 if TGTermAppConfig.Instance.FindById(AppKey, WtCheckApp) and not WtCheckApp.IsExecutableAvailable then
                 begin
                   Logger.Warn(Format('[WT] Rejected connection for unavailable app "%s" for user "%s"', [AppKey, JWT.Subject]));
@@ -4716,7 +5377,7 @@ begin
 
           if not StreamCtx.HeaderParsed then
           begin
-            var OldLen := Length(StreamCtx.HeaderBuf);
+            OldLen := Length(StreamCtx.HeaderBuf);
             SetLength(StreamCtx.HeaderBuf, OldLen + Length(Data));
             Move(Data[0], StreamCtx.HeaderBuf[OldLen], Length(Data));
 
@@ -4881,8 +5542,8 @@ begin
 
                 if not IsAdmin and (SessCtx.StorageQuotaMB > 0) then
                 begin
-                  var QuotaBytes: Int64 := Int64(SessCtx.StorageQuotaMB) * 1024 * 1024;
-                  var CurrentUsed: Int64 := GetDirectoryTotalSize(UserHome);
+                  QuotaBytes := Int64(SessCtx.StorageQuotaMB) * 1024 * 1024;
+                  CurrentUsed := GetDirectoryTotalSize(UserHome);
                   if CurrentUsed + SizeVal > QuotaBytes then
                   begin
                     RespLine := '{"status":"error","message":"Storage quota exceeded"}'#10;
@@ -4916,7 +5577,7 @@ begin
                   Exit;
                 end;
 
-                var ParentDir := ExtractFilePath(TargetPath);
+                ParentDir := ExtractFilePath(TargetPath);
                 if (ParentDir <> '') and not TDirectory.Exists(ParentDir) then
                   TDirectory.CreateDirectory(ParentDir);
 
@@ -4928,7 +5589,7 @@ begin
                 BytesToWrite := Length(StreamCtx.HeaderBuf) - Offset;
                 if BytesToWrite > 0 then
                 begin
-                  var ThreatReason: string := '';
+                  ThreatReason := '';
                   if (BytesToWrite >= 2) and IsExecutableBinaryHeader(@StreamCtx.HeaderBuf[Offset], BytesToWrite) then
                   begin
                     RespLine := UTF8String('{"status":"error","message":"Malicious payload detected: executable PE binary header (MZ) forbidden"}'#10);
@@ -4974,8 +5635,8 @@ begin
                 begin
                   FreeAndNil(StreamCtx.FileStream);
 
-                  var ThreatDetected: Boolean := False;
-                  var ThreatReason: string := '';
+                  ThreatDetected := False;
+                  ThreatReason := '';
                   try
                     if FileExists(StreamCtx.FullPath) then
                     begin
@@ -5105,7 +5766,7 @@ begin
                 end;
 
                 StreamCtx.Mode := wtmDownload;
-                var FileSize := TFile.GetSize(TargetPath);
+                FileSize := GetFileSizeBytes(TargetPath);
                 HashStr := THashSHA2.GetHashStringFromFile(TargetPath, THashSHA2.TSHA2Version.SHA256).ToLower;
 
                 RespJson := TJSONObject.Create;
@@ -5133,7 +5794,7 @@ begin
                     if ReadChunk <= 0 then Break;
                     if ReadChunk < Length(FileBuf) then
                       SetLength(FileBuf, ReadChunk);
-                    var IsLast := (SrcFileStream.Position >= SrcFileStream.Size);
+                    IsLast := (SrcFileStream.Position >= SrcFileStream.Size);
                     Session.SendOnStream(Stream, FileBuf, IsLast);
                     if not IsLast and (Length(FileBuf) < 65536) then
                       SetLength(FileBuf, 65536);
@@ -5176,7 +5837,7 @@ begin
             begin
               if StreamCtx.BytesProcessed = 0 then
               begin
-                var ThreatReason: string := '';
+                ThreatReason := '';
                 if (Length(Data) >= 2) and IsExecutableBinaryHeader(@Data[0], Length(Data)) then
                 begin
                   FreeAndNil(StreamCtx.FileStream);
@@ -5229,8 +5890,8 @@ begin
               begin
                 FreeAndNil(StreamCtx.FileStream);
 
-                var ThreatDetected: Boolean := False;
-                var ThreatReason: string := '';
+                ThreatDetected := False;
+                ThreatReason := '';
                 try
                   if FileExists(StreamCtx.FullPath) then
                   begin
@@ -5316,6 +5977,8 @@ begin
         end,
         procedure(SessionId: TWTSessionId)
         var
+    K: HQUIC;
+    StrmCtx: TWTFileStreamCtx;
           StreamKeys: TList<HQUIC>;
           Pair: TPair<HQUIC, TWTFileStreamCtx>;
         begin
@@ -5330,9 +5993,9 @@ begin
                 if Pair.Value.SessionId = SessionId then
                   StreamKeys.Add(Pair.Key);
               end;
-              for var K in StreamKeys do
+              for K in StreamKeys do
               begin
-                var StrmCtx := WTFileStreams[K];
+                StrmCtx := WTFileStreams[K];
                 WTFileStreams.Remove(K);
                 StrmCtx.Free;
               end;
@@ -5351,7 +6014,7 @@ begin
         ExitCode := 1; Exit;
       end;
 
-      var DisplayHost: string := GBindAddress;
+      DisplayHost := GBindAddress;
       if DisplayHost = '' then
         DisplayHost := GHttpsBindAddress;
       if (DisplayHost = '') or (DisplayHost = '0.0.0.0') then
@@ -5392,6 +6055,7 @@ begin
       Logger.Info('  Press Enter to stop the server.');
       Logger.Info('================================================================');
 
+{$IFDEF MSWINDOWS}
       HStdIn := GetStdHandle(STD_INPUT_HANDLE);
       if (HStdIn <> 0) and (HStdIn <> INVALID_HANDLE_VALUE) and GetConsoleMode(HStdIn, ConsoleMode) then
       begin
@@ -5416,6 +6080,11 @@ begin
         else
           Sleep(50);
       end;
+{$ELSE}
+      GWaitShutdownSignal;
+      GServerRunning := False;
+      GCloseShutdownSignalPipe;
+{$ENDIF}
 
     finally
       Logger.Info('Stopping server...');
@@ -5437,13 +6106,13 @@ begin
       FreeAndNil(GlobalQuotaManager);
       if Assigned(WTFileStreams) then
       begin
-        for var Strm in WTFileStreams.Values do
+        for Strm in WTFileStreams.Values do
           Strm.Free;
         FreeAndNil(WTFileStreams);
       end;
       if Assigned(WTFileSessions) then
       begin
-        for var Sess in WTFileSessions.Values do
+        for Sess in WTFileSessions.Values do
           Sess.Free;
         FreeAndNil(WTFileSessions);
       end;

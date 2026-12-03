@@ -23,29 +23,56 @@
 }
 program D10_mTLSServer;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
 {$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$IFNDEF FPC}
+  {$R *.res}
+{$ENDIF}
 
 uses
+  {$IFDEF FPC}
+  {$IFNDEF FPC_HEAPTRC}
+    cmem,
+  {$ENDIF}
+    cthreads,
+    cwstring,
+  {$ENDIF}
   {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
   FASTMM5,
   {$IFEND}
   GLogger,
+  {$IFDEF FPC}
+  SysUtils,
+  Classes,
+  DateUtils,
+  SyncObjs,
+  {$ELSE}
   System.SysUtils,
   System.Classes,
-  System.IOUtils,
-  System.JSON,
   System.DateUtils,
   System.SyncObjs,
+  {$ENDIF}
+  System.IOUtils,
+  System.JSON,
+  {$IFDEF MSWINDOWS}
   Winapi.Windows,
   Winapi.WinSock2,
+  {$ENDIF}
+  WinApiAdditions in '..\..\src\WinApiAdditions.pas',
+  GPlatformCompat in '..\..\src\GPlatformCompat.pas',
   GHttpsServerIOCP in '..\..\src\GHttpsServerIOCP.pas',
   GWebSocket in '..\..\src\GWebSocket.pas',
   GJWTManager in '..\..\src\GJWTManager.pas',
   GRequest in '..\..\src\GRequest.pas',
   GRequestBody in '..\..\src\GRequestBody.pas',
   GResponse in '..\..\src\GResponse.pas',
-  OverlappedExPool in '..\..\src\OverlappedExPool.pas',
-  WinApiAdditions in '..\..\src\WinApiAdditions.pas';
+  OverlappedExPool in '..\..\src\OverlappedExPool.pas';
 
 var
   HttpPortParam: Integer = 8090;
@@ -57,7 +84,9 @@ var
 
 function LoadPinnedThumbprint(const CertsDir: string): string;
 var
-  ShaPath, CrtPath: string;
+  ShaPath: string;
+{$IFDEF MSWINDOWS}
+  CrtPath: string;
   RawBytes, CertBuf: TBytes;
   AnsiStr: AnsiString;
   BinLen, HashLen: DWORD;
@@ -65,19 +94,21 @@ var
   HashBuf: array[0..31] of Byte;
   HexStr: string;
   I: Integer;
+{$ENDIF}
 begin
   Result := '';
-  ShaPath := TPath.Combine(CertsDir, 'client_pinned.sha256');
-  if FileExists(ShaPath) then
+  ShaPath := GPathCombine(CertsDir, 'client_pinned.sha256');
+  if GFileExists(ShaPath) then
   begin
-    Result := UpperCase(Trim(TFile.ReadAllText(ShaPath)));
+    Result := UpperCase(Trim(GReadAllTextUtf8(ShaPath)));
     if Result <> '' then
       Exit;
   end;
-  CrtPath := TPath.Combine(CertsDir, 'client_pinned.crt');
-  if FileExists(CrtPath) then
+{$IFDEF MSWINDOWS}
+  CrtPath := GPathCombine(CertsDir, 'client_pinned.crt');
+  if GFileExists(CrtPath) then
   begin
-    RawBytes := TFile.ReadAllBytes(CrtPath);
+    RawBytes := GReadAllBytes(CrtPath);
     if Length(RawBytes) > 0 then
     begin
       SetString(AnsiStr, PAnsiChar(@RawBytes[0]), Length(RawBytes));
@@ -113,28 +144,31 @@ begin
       end;
     end;
   end;
+{$ENDIF}
 end;
 
 var
   Server: TGHttpsServerIOCP;
   ServerCertsDir: string;
   CaCertFile: string;
+  FallbackDir: string;
+  PinnedCertFile: string;
 begin
   try
     SetInOutRes(0);
 
-    ServerCertsDir := TPath.Combine(ExtractFilePath(ParamStr(0)), 'cercts_server');
-    if not DirectoryExists(ServerCertsDir) then
+    ServerCertsDir := GPathCombine(GExtractFilePath(GParamStr(0)), 'cercts_server');
+    if not GDirectoryExists(ServerCertsDir) then
     begin
-      var FallbackDir := TPath.Combine(ExtractFilePath(ParamStr(0)), 'certs_server');
-      if DirectoryExists(FallbackDir) then
+      FallbackDir := GPathCombine(GExtractFilePath(GParamStr(0)), 'certs_server');
+      if GDirectoryExists(FallbackDir) then
         ServerCertsDir := FallbackDir;
     end;
 
-    CaCertFile := TPath.Combine(ServerCertsDir, 'test_root_ca.crt');
+    CaCertFile := GPathCombine(ServerCertsDir, 'test_root_ca.crt');
     PinnedThumbprint := LoadPinnedThumbprint(ServerCertsDir);
 
-    GLog.InitDefault('', True, True);
+    GLog.InitDefault(GPathCombine(GExtractFilePath(GParamStr(0)), 'Log', 'D10_mTLSServer.log'), True, True);
 
     Logger.Info('============================================================');
     Logger.Info('  GHttpsIOCPSvr DEMO 10: mTLS Mutual Authentication Server');
@@ -163,8 +197,16 @@ begin
       Server.EnableHttp3 := False;
       Server.EnableTLSSessionResumption := False;
       Server.mTLSMode := mTLSModeParam;
+{$IFNDEF MSWINDOWS}
+      if GFileExists(GPathCombine(ServerCertsDir, 'server.crt')) and
+         GFileExists(GPathCombine(ServerCertsDir, 'server.key')) then
+      begin
+        Server.TlsCertFile := GPathCombine(ServerCertsDir, 'server.crt');
+        Server.TlsKeyFile := GPathCombine(ServerCertsDir, 'server.key');
+      end;
+{$ENDIF}
 
-      if FileExists(CaCertFile) then
+      if GFileExists(CaCertFile) then
       begin
         Server.LoadCACertificate(CaCertFile);
         Logger.Info('Loaded trusted mTLS Root CA from: %s', [CaCertFile]);
@@ -172,8 +214,8 @@ begin
       else
         Logger.Warn('Trusted CA certificate file not found: %s', [CaCertFile]);
 
-      var PinnedCertFile := TPath.Combine(ServerCertsDir, 'client_pinned.crt');
-      if FileExists(PinnedCertFile) then
+      PinnedCertFile := GPathCombine(ServerCertsDir, 'client_pinned.crt');
+      if GFileExists(PinnedCertFile) then
       begin
         if Server.AddTrustedCertificate(PinnedCertFile) then
           Logger.Info('Loaded direct trust pinned certificate from: %s', [PinnedCertFile])
@@ -186,7 +228,7 @@ begin
       Server.OnValidateClientCertificate :=
         function(const CertInfo: TGClientCertInfo): Boolean
         begin
-          if (PinnedThumbprint <> '') and SameText(CertInfo.ThumbprintSHA256, PinnedThumbprint) then
+          if (PinnedThumbprint <> '') and GSameTextASCII(CertInfo.ThumbprintSHA256, PinnedThumbprint) then
           begin
             Logger.Info('[AUTH] Client %s authorized via DIRECT TRUST (SHA-256: %s)', [CertInfo.CommonName, CertInfo.ThumbprintSHA256]);
             Exit(True);
@@ -300,12 +342,21 @@ begin
       Logger.Info('  Press [ENTER] to stop the server.');
       Logger.Info('------------------------------------------------------------');
 
+{$IFDEF MSWINDOWS}
       try
         Readln;
       except
         while Server.Running do
           Sleep(500);
       end;
+{$ELSE}
+      GInitShutdownSignalPipe;
+      try
+        GWaitShutdownSignal;
+      finally
+        GCloseShutdownSignalPipe;
+      end;
+{$ENDIF}
 
       Logger.Info('[INFO] Shutting down mTLS server...');
       Server.Stop;
@@ -316,7 +367,7 @@ begin
   except
     on E: Exception do
     begin
-      Writeln('[ERROR] Fatal exception: ', E.Message);
+      Writeln('[ERROR] Fatal exception: ', string(E.Message));
       ExitCode := 1;
     end;
   end;

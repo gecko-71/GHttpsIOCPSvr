@@ -23,13 +23,22 @@
 }
 unit GRequestEncodingAndRecovery;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF FPC}
+  SysUtils,
+  Classes,
+  Generics.Collections,
+  GCompat.ZLib,
+{$ELSE}
   System.SysUtils,
   System.Classes,
   System.Generics.Collections,
   System.ZLib,
+{$ENDIF}
   GLogger,
   GRequestBody,
   GRequestTypes;

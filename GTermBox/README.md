@@ -1,6 +1,6 @@
 # GTermBox – Sandboxed WebTerminal
 
-GTermBox is a secure web terminal gateway that streams native Windows console applications (such as PowerShell, Python TUI, and command-line editors) directly into modern web browsers over HTTP/3 WebTransport.
+GTermBox is a secure web terminal gateway that streams native Windows and Linux console applications (such as PowerShell/`pwsh`, Python TUI, Far/`mc`, and command-line editors) directly into modern web browsers over HTTP/3 WebTransport.
 
 ![GTermBox WebTerminal](terminal.png)
 
@@ -9,12 +9,12 @@ GTermBox is a secure web terminal gateway that streams native Windows console ap
 ## Key Features
 
 *   **Transport & Networking:**
-    *   **WebTransport / HTTP/3 (QUIC RFC 9220):** Bidirectional streaming via `msquic.dll` and `ls-qpack.dll`. Hardware-accelerated TLS 1.3 AEAD, zero-polling I/O.
-    *   **HTTPS (SChannel SSPI):** Native Windows TLS 1.3/1.2 stack, zero OpenSSL dependency.
+    *   **WebTransport / HTTP/3 (QUIC RFC 9220):** Bidirectional streaming via `msquic.dll` / `ls-qpack.dll` (Windows) and `libmsquic.so.2` / `libls-qpack.so` (Linux). Hardware-accelerated TLS 1.3 AEAD, zero-polling I/O (`IOCP` / `epoll` / `io_uring`).
+    *   **HTTPS (SChannel SSPI / OpenSSL 3.x):** Native Windows SChannel (`tpSchannel`) or OpenSSL 3.x (`tpOpenSSL`, default on Linux).
     *   **Mutual TLS (mTLS / Client Certificates):** Optional zero-trust hardware/client cryptographic verification (`disabled`, `optional`, `required`) with Root CA validation and SHA-256 direct trust pinning.
     *   **W3C Cert Fingerprinting:** Automated SHA-256 hash negotiation (`/api/certificate-hash`, W3C Section 3.3).
 *   **Sandbox & Isolation:**
-    *   **Windows AppContainer (`smStandard`):** Restricted SID tokens; isolated filesystem, registry, and network namespaces.
+    *   **Windows AppContainer / Linux PTY Isolation (`smStandard`):** Restricted SID tokens and isolated namespaces on Windows; POSIX PTY (`openpty`), `0700` sandbox directory confinement, and `rlimit` quotas on Linux.
     *   **Capability SIDs:** Granular outbound networking (`S-1-15-3-1` Internet, `S-1-15-3-3` Private LAN).
     *   **DACL Management:** Dynamic directory inheritance (`allowedDirs` RX, `allowedDirsWrite` RW).
     *   **Windows Job Object:** Hard memory limit (512 MB commit), CPU throttling, recursive `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
@@ -34,7 +34,7 @@ GTermBox is a secure web terminal gateway that streams native Windows console ap
 
 ## Requirements & Dependencies
 
-Detailed system requirements, Delphi compiler versions (Win64), native binaries (`msquic.dll`, `ls-qpack.dll`), and core framework dependencies (`QuickLib`, `QuickLogger`, `FastMM5`, `GHttpsIOCPSvr`) are documented in [GHttpsIOCPSvr Requirements & Dependencies](https://github.com/gecko-71/GHttpsIOCPSvr/blob/main/README.md).
+Detailed system requirements, Delphi compiler versions (Win64), Linux FPC 3.3.1 (`x86_64`), native binaries (`msquic.dll`, `ls-qpack.dll`, `libmsquic.so.2`, `libls-qpack.so`, OpenSSL 3.x), and core framework dependencies (`QuickLib`, `QuickLogger`, `FastMM5`, `GHttpsIOCPSvr`) are documented in [GHttpsIOCPSvr Requirements & Dependencies](https://github.com/gecko-71/GHttpsIOCPSvr/blob/main/README.md). On Linux, install `pwsh`, `mc`, `nano`, and `python3` for the default terminal apps.
 
 ---
 
@@ -58,15 +58,16 @@ Invoke-WebRequest -Uri "https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib
 ## Getting Started: Running the Server
 
 ### 1. SSL/TLS Certificate for WebTransport
-Follow the W3C certificate generation guide in [GHttpsIOCPSvr Certificate Management](https://github.com/gecko-71/GHttpsIOCPSvr/blob/main/README.md) (run `.\gen_w3c_wt_cert.ps1` as Administrator).
+Follow the W3C certificate generation guide in [GHttpsIOCPSvr Certificate Management](https://github.com/gecko-71/GHttpsIOCPSvr/blob/main/README.md) (Windows: `.\gen_w3c_wt_cert.ps1` as Administrator; Linux: `./gen_w3c_wt_cert.sh`).
 * **14-Day Validity Window:** In accordance with the W3C WebTransport specification, certificates paired with `serverCertificateHashes` must not exceed a validity period of 14 days. The script generates an ECDSA P-256 certificate strictly adhering to this standard.
 * **Startup Expiration Guard:** `GTermBoxServer` performs an automated cryptographic validity check at launch using `CertVerifyTimeValidity`. If the certificate in the specified store is expired or missing, the server halts immediately with exit code `1` and emits a critical error message advising generation of a fresh certificate.
 
 ### 2. Build the Project
-Open and compile `GTermBoxServer.dproj` (or `GTermBoxServer.dpr`) and `ManageUsers.dproj` (or `ManageUsers.dpr`) in RAD Studio / Delphi for **Win64 Debug** or **Win64 Release**. Both projects are bundled together in `GTermBoxtGroup.groupproj`.
+*   **Windows:** Open and compile `GTermBoxServer.dproj` and `ManageUsers.dproj` (`GTermBoxtGroup.groupproj`) in RAD Studio / Delphi for **Win64 Debug** or **Win64 Release**.
+*   **Linux (`x86_64`, FPC 3.3.1):** Run `./build.sh` (builds `GTermBoxServer` into `Win64/Release/`) and `./build.sh ManageUsers` (or `./build_GTermBoxServer.sh` / `./build_ManageUsers.sh`).
 
-### 3. Provision the Environment (`Install-GTermBox.ps1`)
-Run `Install-GTermBox.ps1` from an elevated PowerShell window (Run as Administrator) to perform full automated setup, W3C WebTransport certificate generation, firewall rule configuration, and an automated self-test:
+### 3. Provision the Environment (`Install-GTermBox.ps1` / `Install-GTermBox.sh`)
+*   **Windows (PowerShell as Administrator):**
 ```powershell
 # Standard installation (auto-detects local network IP):
 .\Install-GTermBox.ps1
@@ -74,16 +75,21 @@ Run `Install-GTermBox.ps1` from an elevated PowerShell window (Run as Administra
 # Or bind to a specific network adapter and port:
 .\Install-GTermBox.ps1 -BindIp 198.51.100.11 -Port 8443
 ```
-Once installed, start the server using `.\Start-GTermBox.cmd` (or `.\Start-GTermBoxServer.bat`).
+Once installed, start the server using `.\Start-GTermBox.cmd`.
+*   **Linux (`x86_64`):**
+```bash
+./Install-GTermBox.sh        # Full setup, certs, users, apps, and self-test
+./Build-Environment.sh --target-dir=./Win64/Release --tls=tpOpenSSL --non-interactive
+```
 
 ### 4. Launch the Server
-Run `Win64\Debug\GTermBoxServer.exe`.
+Run `Win64\Debug\GTermBoxServer.exe` (Windows) or `./Win64/Release/GTermBoxServer -tls:tpOpenSSL` (Linux).
 
 The server will initialize and listen on:
 *   **HTTPS / WebTransport:** `https://localhost:8443`
 
 ### 5. Mutual TLS (mTLS) Authentication (Optional)
-GTermBox provides optional hardware/client certificate verification based on the Traefik client authentication pattern (`NoClientCert`, `VerifyClientCertIfGiven`, `RequireAndVerifyClientCert`), natively powered by Windows Schannel SSPI:
+GTermBox provides optional hardware/client certificate verification based on the Traefik client authentication pattern (`NoClientCert`, `VerifyClientCertIfGiven`, `RequireAndVerifyClientCert`), powered by Windows SChannel SSPI or OpenSSL 3.x (`tpOpenSSL` on Linux):
 
 | CLI Switch Value | Traefik Equivalent | Behavior |
 | :--- | :--- | :--- |
@@ -121,16 +127,16 @@ GTermBox provides optional hardware/client certificate verification based on the
 ##### 1. Google Chrome & Microsoft Edge:
 *   **WebTransport Trust (Fixes *"Not Secure"* & WebTransport Connection Errors):**
     Chromium requires the server certificate (`localhost.cer`) to be trusted in the Windows Root store for HTTP/3 WebTransport (UDP/QUIC) to function. Run:
-    ```cmd
-    .\Win64\Debug\Install-ServerCertificate.cmd
+    ```powershell
+    .\Install-ServerCertificate.ps1
     ```
     Click **Yes** on the Windows Security Warning dialog. This adds `localhost.cer` to `Cert:\CurrentUser\Root`, turning the URL bar lock green and enabling WebTransport.
 *   **Client Certificate Installation:**
     Import the user's client certificate into the Windows Personal store:
-    ```cmd
-    .\Win64\Debug\Install-ClientCertificate.cmd admin
+    ```powershell
+    .\Install-ClientCertificate.ps1 -Username admin
     ```
-    *(or for a regular user: `Install-ClientCertificate.cmd usr1`)*.
+    *(or for a regular user: `.\Install-ClientCertificate.ps1 -Username usr1`; Linux equivalents: `./Install-ServerCertificate.sh` and `./Install-ClientCertificate.sh`)*.
 *   **Switching or Clearing Remembered Client Certificates:**
     Chrome caches the chosen client certificate per TLS session. To switch users or force Chrome to prompt again:
     1. Press `Win + R`, type `inetcpl.cpl`, and press **Enter**.
@@ -551,17 +557,17 @@ For automated deployments, DevOps, and scripting, `ManageUsers.exe` supports ful
 
 To make routine deployment and administration effortless, GTermBox provides a complete suite of nine companion PowerShell automation scripts and CMD wrappers located in `GTermBox\` (alongside `.dproj` files) and deployed directly alongside `GTermBoxServer.exe`:
 
-| Script (.ps1) | CMD Wrapper (.cmd) | Scope / Primary Responsibility |
+| Script (.ps1) | Linux (.sh) | Scope / Primary Responsibility |
 | :--- | :--- | :--- |
-| `Install-GTermBox.ps1` | `Start-GTermBox.cmd` | Complete 9-step automated installer, self-test & deployment from clean directory |
+| `Install-GTermBox.ps1` | `Install-GTermBox.sh` | Complete automated installer, self-test & deployment (`Start-GTermBox.cmd` wrapper on Windows) |
 | `Add-FarAndEdit.ps1` | — | Automated downloader and provisioner for Far Manager and Microsoft Edit |
-| `Add-App.ps1` | — | Interactive & CLI registration of console applications in `apps.json` |
-| `Add-User.ps1` | — | Provisioning users, password salts/hashes, sandbox tree & mTLS cert binding |
-| `Bind-ClientCertificate.ps1` | `Bind-ClientCertificate.cmd` | Binds client certificates (`.crt`/`.cer`) to existing users in `users.json` |
-| `Install-ClientCertificate.ps1` | `Install-ClientCertificate.cmd` | Installs client PFX identity certificate into Windows Personal Store (`CurrentUser\My`) |
-| `Install-ServerCertificate.ps1` | `Install-ServerCertificate.cmd` | Installs `localhost.cer` into Windows Root Store (`CurrentUser\Root`) for WebTransport |
-| `gen_w3c_wt_cert.ps1` | — | Generates W3C-compliant ECDSA P-256 TLS certificate with 14-day validity and CNG ACLs |
-| `remove_certs.ps1` | — | Cleanly purges development certificates from Windows certificate stores |
+| `Add-App.ps1` | `Add-App.sh` | Interactive & CLI registration of console applications in `apps.json` |
+| `Add-User.ps1` | `Add-User.sh` | Provisioning users, password salts/hashes, sandbox tree & mTLS cert binding |
+| `Bind-ClientCertificate.ps1` | `Bind-ClientCertificate.sh` | Binds client certificates (`.crt`/`.cer`) to existing users in `users.json` |
+| `Install-ClientCertificate.ps1` | `Install-ClientCertificate.sh` | Installs client PFX identity certificate into Windows Personal Store (`CurrentUser\My`) or client cert dir |
+| `Install-ServerCertificate.ps1` | `Install-ServerCertificate.sh` | Installs `localhost.cer` into Windows Root Store (`CurrentUser\Root`) or Linux CA trust for WebTransport |
+| `gen_w3c_wt_cert.ps1` | `gen_w3c_wt_cert.sh` | Generates W3C-compliant ECDSA P-256 TLS certificate with 14-day validity and CNG ACLs / `0600` |
+| `remove_certs.ps1` | `remove_certs.sh` | Cleanly purges development certificates from Windows certificate stores / PEM dirs |
 
 *   **Automatic Discovery:** The scripts automatically detect whether they are running from the server directory (`Win64\Debug\`), the workspace root, or the project folder (`GTermBox\`), targeting the correct `ManageUsers.exe`, `users.json`, `apps.json`, and certificate folders.
 *   **Dual Mode:** All scripts can be executed interactively (guided wizard with prompts and hints) or fully automated via command-line switches and parameters.
@@ -684,7 +690,7 @@ Creates user accounts in `users.json`, computes cryptographic salts and SHA-256 
 
 ---
 
-#### 5. `Bind-ClientCertificate.ps1` / `Bind-ClientCertificate.cmd` — Client Certificate Binding Helper
+#### 5. `Bind-ClientCertificate.ps1` / `Bind-ClientCertificate.sh` — Client Certificate Binding Helper
 
 Binds a client certificate (`.crt` / `.cer`) to an existing user account in `users.json`:
 
@@ -699,14 +705,15 @@ Binds a client certificate (`.crt` / `.cer`) to an existing user account in `use
 
     # CLI execution binding a certificate to an existing user:
     .\Bind-ClientCertificate.ps1 -Username "jan" -CertPath "jan.crt"
-
-    # From CMD or batch:
-    .\Bind-ClientCertificate.cmd jan jan.crt
+    ```
+    ```bash
+    # Linux:
+    ./Bind-ClientCertificate.sh jan jan.crt
     ```
 
 ---
 
-#### 6. `Install-ClientCertificate.ps1` / `Install-ClientCertificate.cmd` — Client Certificate Installer
+#### 6. `Install-ClientCertificate.ps1` / `Install-ClientCertificate.sh` — Client Certificate Installer
 
 Provides one-step installation of client identity certificates (`.pfx`) into the Windows CurrentUser Personal certificate store (`Cert:\CurrentUser\My`):
 
@@ -714,30 +721,32 @@ Provides one-step installation of client identity certificates (`.pfx`) into the
 *   **Default Credentials:** Pre-configured with default passwords for generated profiles (`PasswordAdmin!` for `admin`, `PasswordUsr1!` for `usr1`, `PasswordUsr2!` for `usr2`, `PasswordUsr3!` for `usr3`).
 *   **Usage:**
     ```powershell
-    # Double-click or run from CMD (defaults to usr1):
-    .\Install-ClientCertificate.cmd
-
-    # Install specific user certificate:
-    .\Install-ClientCertificate.cmd admin
-    .\Install-ClientCertificate.cmd usr2
-
-    # Run via PowerShell:
+    # Run via PowerShell (defaults to usr1):
+    .\Install-ClientCertificate.ps1
     .\Install-ClientCertificate.ps1 -Username admin
+    .\Install-ClientCertificate.ps1 -Username usr2
+    ```
+    ```bash
+    # Linux:
+    ./Install-ClientCertificate.sh admin
     ```
 
 ---
 
-#### 7. `Install-ServerCertificate.ps1` / `Install-ServerCertificate.cmd` — WebTransport Server Trust Installer
+#### 7. `Install-ServerCertificate.ps1` / `Install-ServerCertificate.sh` — WebTransport Server Trust Installer
 
 Imports the server certificate (`localhost.cer`) into the Windows CurrentUser Trusted Root Certification Authorities store (`Cert:\CurrentUser\Root`):
 
 *   **Purpose:** Resolves the browser *"Not Secure"* warning and enables **WebTransport (HTTP/3 over QUIC/UDP)** in Google Chrome and Microsoft Edge. Chromium strictly requires server certificates to be trusted by a recognized root authority in the OS store before permitting WebTransport streaming sessions.
 *   **Usage:**
-    ```cmd
-    # Double-click or run from CMD:
-    .\Install-ServerCertificate.cmd
+    ```powershell
+    .\Install-ServerCertificate.ps1
     ```
-    *When prompted by Windows Security Warning ("Do you want to install this certificate?"), click **Yes**.*
+    ```bash
+    # Linux:
+    ./Install-ServerCertificate.sh
+    ```
+    *When prompted on Windows by Security Warning ("Do you want to install this certificate?"), click **Yes**.*
 
 ---
 

@@ -23,12 +23,20 @@
 }
 unit GRequestTypes;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF FPC}
+  SysUtils,
+  Generics.Collections,
+  Generics.Defaults;
+{$ELSE}
   System.SysUtils,
   System.Generics.Collections,
   System.Generics.Defaults;
+{$ENDIF}
 
 type
   TGClientCertInfo = record
@@ -51,7 +59,7 @@ type
   TCaseInsensitiveStringComparer = class(TInterfacedObject, IEqualityComparer<string>)
   public
     function Equals(const Left, Right: string): Boolean; reintroduce; overload;
-    function GetHashCode(const Value: string): Integer; reintroduce; overload;
+    function GetHashCode(const Value: string): {$IFDEF FPC}UInt32{$ELSE}Integer{$ENDIF}; reintroduce; overload;
   end;
 
   THttpMethod = (hmUnknown, hmGET, hmPOST, hmPUT, hmDELETE, hmHEAD, hmOPTIONS, hmPATCH, hmTRACE, hmCONNECT);
@@ -77,10 +85,14 @@ end;
 
 function TCaseInsensitiveStringComparer.Equals(const Left, Right: string): Boolean;
 begin
+{$IFDEF FPC}
+  Result := WideCompareText(Left, Right) = 0;
+{$ELSE}
   Result := CompareText(Left, Right) = 0;
+{$ENDIF}
 end;
 
-function TCaseInsensitiveStringComparer.GetHashCode(const Value: string): Integer;
+function TCaseInsensitiveStringComparer.GetHashCode(const Value: string): {$IFDEF FPC}UInt32{$ELSE}Integer{$ENDIF};
 var
   UpperValue: string;
 begin

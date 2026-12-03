@@ -24,26 +24,55 @@ program D09_MoveServer;
   SOFTWARE.
 }
 
-{$APPTYPE CONSOLE}
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
 
-{$R *.res}
+{$IFDEF MSWINDOWS}
+{$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$IFNDEF FPC}
+  {$R *.res}
+{$ENDIF}
 
 uses
+  {$IFDEF FPC}
+  {$IFNDEF FPC_HEAPTRC}
+    cmem,
+  {$ENDIF}
+    cthreads,
+    cwstring,
+  {$ENDIF}
   {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
   FASTMM5,
   {$IFEND}
   GLogger,
+  {$IFDEF FPC}
+  SysUtils,
+  Classes,
+  Generics.Collections,
+  SyncObjs,
+  DateUtils,
+  StrUtils,
+  Math,
+  {$ELSE}
   System.SysUtils,
   System.Classes,
   System.Generics.Collections,
   System.SyncObjs,
   System.DateUtils,
   System.StrUtils,
+  System.Math,
+  {$ENDIF}
   System.IOUtils,
   System.JSON,
-  System.Math,
+  {$IFDEF MSWINDOWS}
   Winapi.Windows,
   Winapi.WinSock2,
+  WinApiAdditions in '..\..\src\WinApiAdditions.pas',
+  {$ENDIF}
+  GPlatformCompat in '..\..\src\GPlatformCompat.pas',
   GWebSocket in '..\..\src\GWebSocket.pas',
   GHttpsServerIOCP in '..\..\src\GHttpsServerIOCP.pas',
   GJWTManager in '..\..\src\GJWTManager.pas',
@@ -51,7 +80,6 @@ uses
   GRequestBody in '..\..\src\GRequestBody.pas',
   GResponse in '..\..\src\GResponse.pas',
   OverlappedExPool in '..\..\src\OverlappedExPool.pas',
-  WinApiAdditions in '..\..\src\WinApiAdditions.pas',
   Http3.Connection in '..\..\Http3DelphiV3\Http3.Connection.pas',
   Http3.Frames in '..\..\Http3DelphiV3\Http3.Frames.pas',
   Http3.Request in '..\..\Http3DelphiV3\Http3.Request.pas',
@@ -201,7 +229,7 @@ begin
         SessionList[I].SendDatagram(Data);
     except
       on E: Exception do
-        Logger.Warn('[WT] Failed to send datagram to session %d: %s', [SessionList[I].SessionId, E.Message]);
+        Logger.Warn('[WT] Failed to send datagram to session %d: %s', [SessionList[I].SessionId, string(E.Message)]);
     end;
   end;
 end;
@@ -213,12 +241,13 @@ var
   SegNum: Integer;
   SegBytes: TBytes;
   ManifestText: string;
+  RespJSON: string;
   P, P2: Integer;
 begin
   if (Session = nil) or (Stream = nil) or (Length(Data) = 0) then Exit;
   Cmd := TEncoding.UTF8.GetString(Data).Trim;
 
-  if ContainsText(Cmd, 'stream.m3u8') or ContainsText(Cmd, 'GET_MANIFEST') or (Cmd = 'MANIFEST') then
+  if GContainsTextASCII(Cmd, 'stream.m3u8') or GContainsTextASCII(Cmd, 'GET_MANIFEST') or (Cmd = 'MANIFEST') then
   begin
     if Assigned(GLiveEngine) then
     begin
@@ -259,7 +288,7 @@ begin
 
   if Assigned(GLiveEngine) and Assigned(Server) then
   begin
-    var RespJSON := GLiveEngine.GetStatusJSON(Server.GetWebSocketActiveCount, GetWTActiveCount);
+    RespJSON := GLiveEngine.GetStatusJSON(Server.GetWebSocketActiveCount, GetWTActiveCount);
     Session.SendOnStream(Stream, TEncoding.UTF8.GetBytes(RespJSON), True);
   end
   else
@@ -296,11 +325,12 @@ var
   GopOffsets: TList<Integer>;
   StartIdx, EndIdx, SegLen, S: Integer;
   PatPmtHeader: TBytes;
+  SegStartPacket, PacketsPerSegment: Integer;
 begin
-  if not FileExists(FSourcePath) then
+  if not GFileExists(FSourcePath) then
      Exit;
 
-  ModTime := DateTimeToUnix(TFile.GetLastWriteTime(FSourcePath));
+  ModTime := DateTimeToUnix(GGetLastWriteTime(FSourcePath));
   if (ModTime = FLastModTime) and (FSegmentCount > 0) then
     Exit;
 
@@ -309,7 +339,7 @@ begin
     if (ModTime = FLastModTime) and (FSegmentCount > 0) then
       Exit;
 
-    FileBytes := TFile.ReadAllBytes(FSourcePath);
+    FileBytes := GReadAllBytes(FSourcePath);
     if Length(FileBytes) < 188 then
       Exit;
 
@@ -361,7 +391,7 @@ begin
 
             if IsKeyframe then
             begin
-              var SegStartPacket := I;
+              SegStartPacket := I;
               if (I > 0) and (FileBytes[(I-1)*188] = $47) and
                  ((((FileBytes[(I-1)*188 + 1] and $1F) shl 8) or
                     FileBytes[(I-1)*188 + 2]) = 0) then
@@ -374,7 +404,7 @@ begin
 
       if GopOffsets.Count = 0 then
       begin
-        var PacketsPerSegment := TotalPackets div 15;
+        PacketsPerSegment := TotalPackets div 15;
         if PacketsPerSegment < 1 then
            PacketsPerSegment := TotalPackets;
         I := 0;
@@ -544,6 +574,7 @@ var
   StartSeq, I, Seq: Integer;
   SB: TStringBuilder;
   WindowCount: Integer;
+  SegTime: TDateTime;
 begin
   CheckAndReloadSource;
 
@@ -569,15 +600,15 @@ begin
       SB.AppendLine('#EXTM3U');
       SB.AppendLine('#EXT-X-VERSION:3');
       SB.AppendLine('#EXT-X-TARGETDURATION:2');
-      SB.AppendLine(Format('#EXT-X-MEDIA-SEQUENCE:%d', [StartSeq]));
+      SB.AppendLine(GFormat('#EXT-X-MEDIA-SEQUENCE:%d', [StartSeq]));
 
       for I := 0 to WindowCount - 1 do
       begin
         Seq := StartSeq + I;
-        var SegTime := FStartTime + (Seq * SEGMENT_DURATION_SEC) / 86400.0;
-        SB.AppendLine(Format('#EXT-X-PROGRAM-DATE-TIME:%s', [DateToISO8601(SegTime, True)]));
+        SegTime := FStartTime + (Seq * SEGMENT_DURATION_SEC) / 86400.0;
+        SB.AppendLine(GFormat('#EXT-X-PROGRAM-DATE-TIME:%s', [DateToISO8601(SegTime, True)]));
         SB.AppendLine('#EXTINF:2.000,');
-        SB.AppendLine(Format('/live/segment_%d.ts', [Seq]));
+        SB.AppendLine(GFormat('/live/segment_%d.ts', [Seq]));
       end;
 
       Result := SB.ToString;
@@ -659,7 +690,7 @@ begin
 
     TotalActive := ActiveWsViewers + ActiveWtViewers;
 
-    Result := Format(
+    Result := GFormat(
       '{"status":"broadcasting",' +
       '"role":"master",' +
       '"uptime_sec":%.1f,' +
@@ -726,7 +757,7 @@ end;
 
 function GetWebRootDir: string;
 begin
-  Result := TPath.Combine(ExtractFilePath(ParamStr(0)), 'www');
+  Result := GPathCombine(GExtractFilePath(GParamStr(0)), 'www');
 end;
 
 function ResolveSourceFilePath: string;
@@ -736,21 +767,21 @@ var
 begin
   for I := 1 to ParamCount do
   begin
-    if (not StartsStr('-', ParamStr(I))) and (not StartsStr('/', ParamStr(I))) and FileExists(ParamStr(I)) then
-      Exit(ParamStr(I));
+    if (not StartsStr('-', GParamStr(I))) and (not StartsStr('/', GParamStr(I))) and GFileExists(GParamStr(I)) then
+      Exit(GParamStr(I));
   end;
 
-  ExeDir := ExtractFilePath(ParamStr(0));
+  ExeDir := GExtractFilePath(GParamStr(0));
 
-  CandidateFile := TPath.Combine(ExeDir, DEFAULT_TS_FILENAME);
-  if TFile.Exists(CandidateFile) then
+  CandidateFile := GPathCombine(ExeDir, DEFAULT_TS_FILENAME);
+  if GFileExists(CandidateFile) then
      Exit(CandidateFile);
 
-  CandidateFile := TPath.GetFullPath(TPath.Combine(ExeDir, '..\..\' + DEFAULT_TS_FILENAME));
-  if TFile.Exists(CandidateFile) then
+  CandidateFile := GGetFullPath(GPathCombine(ExeDir, '..\..\' + DEFAULT_TS_FILENAME));
+  if GFileExists(CandidateFile) then
      Exit(CandidateFile);
 
-  Result := TPath.Combine(ExeDir, DEFAULT_TS_FILENAME);
+  Result := GPathCombine(ExeDir, DEFAULT_TS_FILENAME);
 end;
 
 function TryServeStaticFile(const FilePath: string; const ARequest: TRequest; const AResponse: TResponse): Boolean;
@@ -760,9 +791,9 @@ var
   ETagVal: string;
 begin
   Result := False;
-  if not FileExists(FilePath) then Exit;
+  if not GFileExists(FilePath) then Exit;
 
-  Ext := LowerCase(TPath.GetExtension(FilePath));
+  Ext := GLowerCaseASCII(GExtractFileExt(FilePath));
   if Ext = '.html' then
      ContentType := 'text/html; charset=utf-8'
   else if Ext = '.css' then
@@ -782,8 +813,8 @@ begin
   else
      ContentType := 'application/octet-stream';
 
-  FileBytes := TFile.ReadAllBytes(FilePath);
-  ETagVal := Format('"%d-%d"', [Length(FileBytes), DateTimeToUnix(TFile.GetLastWriteTime(FilePath))]);
+  FileBytes := GReadAllBytes(FilePath);
+  ETagVal := GFormat('"%d-%d"', [Length(FileBytes), DateTimeToUnix(GGetLastWriteTime(FilePath))]);
 
   if (ARequest.Headers.GetHeader('If-None-Match') = ETagVal) then
   begin
@@ -799,17 +830,22 @@ begin
   Result := True;
 end;
 
+var
+  WebRootDir: string;
+  SourceFile: string;
+  Server: TGHttpsServerIOCP;
+  StaticHandler: TEndpointEventProc;
 begin
   ConfigureFastMM;
   try
-    GLog.InitDefault('.\Log\Logger.log', True, True, True, 50, False, 10);
+    GLog.InitDefault(GPathCombine(GExtractFilePath(GParamStr(0)), 'Log', 'D09_MoveServer.log'), True, True, True, 50, False, 10);
 
     Logger.Info('=====================================================');
     Logger.Info('  DEMO 09: Universal HLS Live Server (VLC & Web)');
     Logger.Info('=====================================================');
 
-    var WebRootDir := GetWebRootDir;
-    var SourceFile := ResolveSourceFilePath;
+    WebRootDir := GetWebRootDir;
+    SourceFile := ResolveSourceFilePath;
     Logger.Info('Web Root Directory: ' + WebRootDir);
     Logger.Info('Active Video File:  ' + SourceFile);
 
@@ -819,7 +855,7 @@ begin
     GWTSessions := TList<TWTSessionContext>.Create;
     GSyncLock := TCriticalSection.Create;
 
-    var Server := TGHttpsServerIOCP.Create(SERVER_PORT,
+    Server := TGHttpsServerIOCP.Create(SERVER_PORT,
                                            'localhost',
                                            CertStoreName,
                                            'Abcd1234Efgh5678Ijkl9012Mnop3456Qrst7890Uvwx1234Yz!',
@@ -831,12 +867,14 @@ begin
 
       Server.RegisterWebTransportRoute('/status-wt',
         procedure(Session: PWTSessionContext)
+        var
+          InitJSON: string;
         begin
           AddWTSession(Session);
           Logger.Info('[WT] New WebTransport session established (SessionId: %d)', [Session^.SessionId]);
           if Assigned(GLiveEngine) and Assigned(Server) then
           begin
-            var InitJSON := GLiveEngine.GetStatusJSON(Server.GetWebSocketActiveCount, GetWTActiveCount);
+            InitJSON := GLiveEngine.GetStatusJSON(Server.GetWebSocketActiveCount, GetWTActiveCount);
             Session.SendDatagram(TEncoding.UTF8.GetBytes(InitJSON));
           end;
         end,
@@ -845,10 +883,12 @@ begin
           HandleWebTransportHlsStream(Server, Session, Stream, Data);
         end,
         procedure(Session: PWTSessionContext; const Data: TBytes)
+        var
+          DgramJSON: string;
         begin
           if Assigned(GLiveEngine) and Assigned(Server) then
           begin
-            var DgramJSON := GLiveEngine.GetStatusJSON(Server.GetWebSocketActiveCount, GetWTActiveCount);
+            DgramJSON := GLiveEngine.GetStatusJSON(Server.GetWebSocketActiveCount, GetWTActiveCount);
             Session.SendDatagram(TEncoding.UTF8.GetBytes(DgramJSON));
           end
           else
@@ -863,12 +903,14 @@ begin
 
       Server.RegisterWebTransportRoute('/live-wt',
         procedure(Session: PWTSessionContext)
+        var
+          InitJSON: string;
         begin
           AddWTSession(Session);
           Logger.Info('[WT] New WebTransport Live Video session established (SessionId: %d)', [Session^.SessionId]);
           if Assigned(GLiveEngine) and Assigned(Server) then
           begin
-            var InitJSON := GLiveEngine.GetStatusJSON(Server.GetWebSocketActiveCount, GetWTActiveCount);
+            InitJSON := GLiveEngine.GetStatusJSON(Server.GetWebSocketActiveCount, GetWTActiveCount);
             Session.SendDatagram(TEncoding.UTF8.GetBytes(InitJSON));
           end;
         end,
@@ -877,10 +919,12 @@ begin
           HandleWebTransportHlsStream(Server, Session, Stream, Data);
         end,
         procedure(Session: PWTSessionContext; const Data: TBytes)
+        var
+          DgramJSON: string;
         begin
           if Assigned(GLiveEngine) and Assigned(Server) then
           begin
-            var DgramJSON := GLiveEngine.GetStatusJSON(Server.GetWebSocketActiveCount, GetWTActiveCount);
+            DgramJSON := GLiveEngine.GetStatusJSON(Server.GetWebSocketActiveCount, GetWTActiveCount);
             Session.SendDatagram(TEncoding.UTF8.GetBytes(DgramJSON));
           end
           else
@@ -917,10 +961,12 @@ begin
       Server.RegisterEndpointProc('/live/stream.m3u8', hmGET,
         procedure(Sender: TObject; const ARequest: TRequest;
                            const AResponse: TResponse; AServer: TGHttpsServerIOCP)
+        var
+          ManifestText: string;
         begin
           if Assigned(GLiveEngine) then
           begin
-            var ManifestText := GLiveEngine.GetLiveManifest;
+            ManifestText := GLiveEngine.GetLiveManifest;
             AResponse.SetStatus(200);
             AResponse.AddHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
             AResponse.AddHeader('Access-Control-Allow-Origin', '*');
@@ -995,7 +1041,7 @@ begin
           end;
         end);
 
-      Server.RegisterEndpointProc('/', hmGET,
+      StaticHandler :=
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
           Uri, SegNumStr, RelPath, FullPath: string;
@@ -1028,24 +1074,26 @@ begin
 
           if RelPath = '' then
              RelPath := 'index.html';
-          FullPath := TPath.Combine(WebRootDir, RelPath);
+          FullPath := GPathCombine(WebRootDir, RelPath);
 
           if TryServeStaticFile(FullPath, ARequest, AResponse) then
              Exit;
 
-          FullPath := TPath.Combine(WebRootDir, 'index.html');
+          FullPath := GPathCombine(WebRootDir, 'index.html');
           if not TryServeStaticFile(FullPath, ARequest, AResponse) then
             AResponse.SetNotFound('Resource not found: ' + Uri);
-        end);
+        end;
+      Server.RegisterEndpointProc('/', hmGET, StaticHandler);
+      Server.RegisterEndpointProc('/*', hmGET, StaticHandler);
 
       if Server.Start then
       begin
         Logger.Info('=====================================================');
-        Logger.Info('  HLS Live Cinema Broadcast Running on port: ' + IntToStr(SERVER_PORT));
-        Logger.Info('  Web UI Stream URL:    https://' + GetPrimaryIPv4Address + ':' + IntToStr(SERVER_PORT) + '/');
-        Logger.Info('  VLC Stream URL:       https://' + GetPrimaryIPv4Address + ':' + IntToStr(SERVER_PORT) + '/live/stream.m3u8');
-        Logger.Info('  WebSocket Status:     wss://' + GetPrimaryIPv4Address + ':' + IntToStr(SERVER_PORT) + '/status-ws');
-        Logger.Info('  WebTransport Status:  https://' + GetPrimaryIPv4Address + ':' + IntToStr(SERVER_PORT) + '/status-wt');
+        Logger.Info('  HLS Live Cinema Broadcast Running on port: ' + GIntToStr(SERVER_PORT));
+        Logger.Info('  Web UI Stream URL:    https://' + GetPrimaryIPv4Address + ':' + GIntToStr(SERVER_PORT) + '/');
+        Logger.Info('  VLC Stream URL:       https://' + GetPrimaryIPv4Address + ':' + GIntToStr(SERVER_PORT) + '/live/stream.m3u8');
+        Logger.Info('  WebSocket Status:     wss://' + GetPrimaryIPv4Address + ':' + GIntToStr(SERVER_PORT) + '/status-ws');
+        Logger.Info('  WebTransport Status:  https://' + GetPrimaryIPv4Address + ':' + GIntToStr(SERVER_PORT) + '/status-wt');
         Logger.Info('  Active Protocols:     HTTP/1.1 + HTTP/2 + HTTP/3 + WS + WebTransport');
         Logger.Info('=====================================================');
         Logger.Info('Press ENTER to shut down server cleanly...');
@@ -1072,12 +1120,12 @@ begin
       begin
         Writeln;
         Writeln('================================================================');
-        Writeln(Format('  CRITICAL ERROR: Failed to start server on https://%s:%d/', [GetPrimaryIPv4Address, SERVER_PORT]));
+        Writeln(GFormat('  CRITICAL ERROR: Failed to start server on https://%s:%d/', [GetPrimaryIPv4Address, SERVER_PORT]));
         Writeln('  Server cannot run due to startup failure (e.g. missing required DLL or certificate).');
         Writeln('  Application will terminate now.');
         Writeln('================================================================');
         Writeln;
-        Logger.Error(Format('CRITICAL: Server startup failed on port %d. Exiting application.', [SERVER_PORT]));
+        Logger.Error(GFormat('CRITICAL: Server startup failed on port %d. Exiting application.', [SERVER_PORT]));
 
         ExitCode := 1;
         Exit;
@@ -1116,6 +1164,6 @@ begin
     end;
   except
     on E: Exception do
-      Logger.Error('Fatal error: ' + E.ClassName + ': ' + E.Message);
+      Logger.Error('Fatal error: ' + string(E.ClassName) + ': ' + string(E.Message));
   end;
 end.

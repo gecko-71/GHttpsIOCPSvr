@@ -24,14 +24,16 @@
 
 unit MsQuic.Loader;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows, System.SysUtils, System.SyncObjs,
+{$ELSE}
+  SysUtils, SyncObjs, GPlatformCompat,
+{$ENDIF}
   GLogger,
   MsQuic.Types, MsQuic.ApiTable, MsQuic.Errors;
 
@@ -42,7 +44,7 @@ type
 
   TMsQuicLibrary = class
   private
-    FDllHandle: THandle;
+    FDllHandle: {$IFDEF MSWINDOWS}THandle{$ELSE}TGLibHandle{$ENDIF};
     FApiTable: PQuicApiTable;
     FLoaded: Boolean;
     FDllPath: string;
@@ -51,7 +53,7 @@ type
     FMsQuicClose: TQuicCloseFn;
     procedure ResolveEntryPoints;
   public
-    constructor Create(const ADllPath: string = 'msquic.dll');
+    constructor Create(const ADllPath: string = {$IFDEF MSWINDOWS}'msquic.dll'{$ELSE}'libmsquic.so.2'{$ENDIF});
     destructor Destroy; override;
     procedure Start;
     procedure Stop;
@@ -82,11 +84,19 @@ end;
 
 procedure TMsQuicLibrary.ResolveEntryPoints;
 begin
+{$IFDEF MSWINDOWS}
   @FMsQuicOpenVersion := GetProcAddress(FDllHandle, 'MsQuicOpenVersion');
+{$ELSE}
+  FMsQuicOpenVersion := TQuicOpenVersionFn(GGetSharedProcAddress(FDllHandle, 'MsQuicOpenVersion'));
+{$ENDIF}
   if not Assigned(FMsQuicOpenVersion) then
     raise EMsQuicError.Create('Function MsQuicOpenVersion not found in library', 0);
 
+{$IFDEF MSWINDOWS}
   @FMsQuicClose := GetProcAddress(FDllHandle, 'MsQuicClose');
+{$ELSE}
+  FMsQuicClose := TQuicCloseFn(GGetSharedProcAddress(FDllHandle, 'MsQuicClose'));
+{$ENDIF}
   if not Assigned(FMsQuicClose) then
     raise EMsQuicError.Create('Function MsQuicClose not found in library', 0);
 end;
@@ -94,15 +104,20 @@ end;
 procedure TMsQuicLibrary.Start;
 var
   Status: QUIC_STATUS;
+{$IFDEF MSWINDOWS}
   ErrCode: DWORD;
+{$ELSE}
+  EffectivePath: string;
+{$ENDIF}
   LibVer: array[0..3] of UInt32;
   LibVerSize: UInt32;
 begin
   FLock.Acquire;
   try
-    if FLoaded then 
+    if FLoaded then
 	   Exit;
 
+{$IFDEF MSWINDOWS}
     FDllHandle := LoadLibrary(PChar(FDllPath));
     if FDllHandle = 0 then
     begin
@@ -112,6 +127,16 @@ begin
       else
         raise EMsQuicError.Create('Failed to load library: ' + FDllPath + '. GetLastError=' + IntToStr(ErrCode), 0);
     end;
+{$ELSE}
+    EffectivePath := FDllPath;
+    if (EffectivePath = '') or
+       GSameTextASCII({$IFDEF FPC}UTF8ToString(RawByteString(ExtractFileName(AnsiString(UTF8Encode(EffectivePath))))){$ELSE}ExtractFileName(EffectivePath){$ENDIF}, 'msquic.dll') or
+       GSameTextASCII({$IFDEF FPC}UTF8ToString(RawByteString(ExtractFileName(AnsiString(UTF8Encode(EffectivePath))))){$ELSE}ExtractFileName(EffectivePath){$ENDIF}, 'msquicSSL.dll') then
+      EffectivePath := 'libmsquic.so.2';
+    FDllHandle := GLoadSharedLibrary(EffectivePath, True);
+    if FDllHandle = 0 then
+      raise EMsQuicError.Create('Failed to load shared library: ' + EffectivePath, 0);
+{$ENDIF}
 
     try
       ResolveEntryPoints;
@@ -127,7 +152,7 @@ begin
         if LibVer[0] <> 2 then
         begin
           raise EMsQuicError.Create('Version Guard: Incompatible msquic.dll version! ' +
-            'Expected Major Version 2, but found ' + IntToStr(LibVer[0]) + '.' + IntToStr(LibVer[1]) +
+            'Expected Major Version 2, but found ' + {$IFDEF FPC}string(IntToStr(LibVer[0])){$ELSE}IntToStr(LibVer[0]){$ENDIF} + '.' + {$IFDEF FPC}string(IntToStr(LibVer[1])){$ELSE}IntToStr(LibVer[1]){$ENDIF} +
             '. Please update your msquic.dll to a compatible Version 2 release.', 0);
         end;
 
@@ -143,8 +168,10 @@ begin
     except
       if Assigned(FApiTable) and Assigned(FMsQuicClose) then
         FMsQuicClose(FApiTable);
+{$IFDEF MSWINDOWS}
       if FDllHandle <> 0 then
         FreeLibrary(FDllHandle);
+{$ENDIF}
       FDllHandle := 0;
       FMsQuicOpenVersion := nil;
       FMsQuicClose := nil;
@@ -171,7 +198,9 @@ begin
 
     if FDllHandle <> 0 then
     begin
+{$IFDEF MSWINDOWS}
       FreeLibrary(FDllHandle);
+{$ENDIF}
       FDllHandle := 0;
     end;
 

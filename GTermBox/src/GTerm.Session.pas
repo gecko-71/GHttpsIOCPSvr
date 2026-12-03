@@ -26,13 +26,20 @@ unit GTerm.Session;
 interface
 
 uses
+{$IFDEF MSWINDOWS}
+  Winapi.Windows,
+{$ENDIF}
+{$IFDEF FPC}
+  SysUtils, Classes, SyncObjs, system.json, StrUtils, Generics.Collections,
+{$ELSE}
   System.SysUtils,
   System.Classes,
   System.SyncObjs,
   System.JSON,
   System.StrUtils,
   System.Generics.Collections,
-  Winapi.Windows,
+{$ENDIF}
+  GPlatformCompat,
   GLogger,
   GTerm.Types,
   GTerm.AppConfig,
@@ -164,7 +171,7 @@ begin
   FRole := ARole;
   FClosed := False;
   FStopping := 0;
-  FConnectedTick := GetTickCount64;
+  FConnectedTick := GGetTickCount64;
   FLastActivityTick := FConnectedTick;
 
   FCols := FProfile.DefaultCols;
@@ -240,7 +247,7 @@ begin
     except
     end;
   end;
-  FLastActivityTick := GetTickCount64;
+  FLastActivityTick := GGetTickCount64;
   if not FConPty.Running then
     Start;
   if IsNewStream then
@@ -250,9 +257,13 @@ end;
 procedure TGTermSession.Start;
 var
   Started: Boolean;
+  ErrMsg: string;
+  ErrBytes: TBytes;
 begin
-  if FProfile.Sandbox = smInvalid then Exit;
-  if FClosed or (FStopping <> 0) then Exit;
+  if FProfile.Sandbox = smInvalid then
+    Exit;
+  if FClosed or (FStopping <> 0) then
+    Exit;
   if not FConPty.Running then
   begin
     FConPty.SandboxMode := FProfile.Sandbox;
@@ -264,9 +275,9 @@ begin
     if not Started then
     begin
       Logger.Error(Format('[Session] Process failed to start for app: %s', [FProfile.ProfileName]));
-      var ErrMsg := #13#10#27'[1;31m[GTermBox Error] Application unavailable: "' + FProfile.ProfileName + '"'#27'[0m'#13#10 +
-                    #27'[33mThe specified application is not installed on this server.'#27'[0m'#13#10#13#10;
-      var ErrBytes := TEncoding.UTF8.GetBytes(ErrMsg);
+      ErrMsg := #13#10#27'[1;31m[GTermBox Error] Application unavailable: "' + FProfile.ProfileName + '"'#27'[0m'#13#10 +
+                #27'[33mThe specified application is not installed on this server.'#27'[0m'#13#10#13#10;
+      ErrBytes := TEncoding.UTF8.GetBytes(ErrMsg);
       if (FWTStream <> nil) and FWTHasSession and (FWTSession <> nil) then
       begin
         try
@@ -286,11 +297,14 @@ var
   Entry: TAppEntry;
   WantedProfile: TGTermAppProfile;
   CurrentSandbox: string;
+  EffectiveRole: string;
+  UserEntry: TUserEntry;
 begin
   if FUsername <> '' then
   begin
-    var EffectiveRole := FRole;
-    if EffectiveRole = '' then EffectiveRole := 'user';
+    EffectiveRole := FRole;
+    if EffectiveRole = '' then
+      EffectiveRole := 'user';
     if not TGTermAppConfig.Instance.CanRoleAccessApp(EffectiveRole, AAppKey) or
        not TGTermUserConfig.Instance.CanAccessApp(FUsername, AAppKey) then
     begin
@@ -309,7 +323,6 @@ begin
 
 
 
-  var UserEntry: TUserEntry;
   if (FUsername <> '') and TGTermUserConfig.Instance.FindUser(FUsername, UserEntry) then
   begin
     WantedProfile.NetworkAccess := WantedProfile.NetworkAccess and UserEntry.Grants.Network;
@@ -420,7 +433,7 @@ var
   HasActiveSession: Boolean;
 begin
   if FClosed or (AText = '') then Exit;
-  FLastActivityTick := GetTickCount64;
+  FLastActivityTick := GGetTickCount64;
 
   if FSessionLock <> nil then
     FSessionLock.Enter;
@@ -458,11 +471,17 @@ var
   ActiveStream: HQUIC;
   ActiveSession: PWTSessionContext;
   HasActiveSession: Boolean;
+  OldLen: Integer;
 begin
   Retain;
   try
-    if FClosed or (FStopping <> 0) or (Length(AData) = 0) then Exit;
+    if FClosed or (FStopping <> 0) or (Length(AData) = 0) then
+      Exit;
+{$IFDEF MSWINDOWS}
     FLastActivityTick := GetTickCount64;
+{$ELSE}
+    FLastActivityTick := GGetTickCount64;
+{$ENDIF}
 
     if FSessionLock <> nil then
       FSessionLock.Enter;
@@ -472,7 +491,7 @@ begin
       HasActiveSession := FWTHasSession and (ActiveSession <> nil);
       if ActiveStream = nil then
       begin
-        var OldLen := Length(FInitialBuffer);
+        OldLen := Length(FInitialBuffer);
         if OldLen + Length(AData) < 524288 then
         begin
           SetLength(FInitialBuffer, OldLen + Length(AData));
@@ -539,7 +558,7 @@ var
   Offset, ChunkLen: Integer;
 begin
   if FClosed or (FStopping <> 0) or (AInputStr = '') then Exit;
-  FLastActivityTick := GetTickCount64;
+  FLastActivityTick := GGetTickCount64;
   if Assigned(FConPty) and FConPty.Running then
   begin
     Offset := 1;
@@ -555,9 +574,13 @@ begin
 end;
 
 procedure TGTermSession.ProcessStreamData(ASession: PWTSessionContext; AStream: HQUIC; const Data: TBytes);
+var
+  LRawData: string;
+  LTrimData: string;
 begin
-  if FClosed or (FStopping <> 0) or (Length(Data) = 0) then Exit;
-  FLastActivityTick := GetTickCount64;
+  if FClosed or (FStopping <> 0) or (Length(Data) = 0) then
+    Exit;
+  FLastActivityTick := GGetTickCount64;
 
   if FSessionLock <> nil then
     FSessionLock.Enter;
@@ -567,8 +590,8 @@ begin
 
     if AStream = FWTStream then
     begin
-      var LRawData := TEncoding.UTF8.GetString(Data);
-      var LTrimData := Trim(LRawData);
+      LRawData := TEncoding.UTF8.GetString(Data);
+      LTrimData := Trim(LRawData);
       if (LTrimData <> '') and (LTrimData[1] = '{') and (LTrimData[Length(LTrimData)] = '}') and
          (Pos('"type"', LTrimData) > 0) then
         ProcessClientMessage(LTrimData)
@@ -624,7 +647,7 @@ var
   CleanText: string;
 begin
   if FClosed or (FStopping <> 0) or (AMessageText = '') then Exit;
-  FLastActivityTick := GetTickCount64;
+  FLastActivityTick := GGetTickCount64;
 
   CleanText := Trim(AMessageText);
   if (CleanText <> '') and (CleanText[1] = '{') and (CleanText[Length(CleanText)] = '}') then
@@ -638,6 +661,8 @@ var
   JsonObj: TJSONObject;
   MsgType: string;
   NewCols, NewRows: Integer;
+  InputStr: string;
+  AppReq, TargetApp: string;
 begin
   JsonObj := nil;
   try
@@ -652,7 +677,7 @@ begin
 
     if MsgType = 'input' then
     begin
-      var InputStr := JsonObj.GetValue<string>('data', '');
+      InputStr := JsonObj.GetValue<string>('data', '');
       if (InputStr <> '') and Assigned(FConPty) and FConPty.Running then
         FConPty.WriteInput(InputStr);
     end
@@ -669,8 +694,8 @@ begin
     end
     else if MsgType = 'init' then
     begin
-      var AppReq := LowerCase(JsonObj.GetValue<string>('app', ''));
-      var TargetApp := LowerCase(JsonObj.GetValue<string>('target', ''));
+      AppReq := LowerCase(JsonObj.GetValue<string>('app', ''));
+      TargetApp := LowerCase(JsonObj.GetValue<string>('target', ''));
       NewCols := JsonObj.GetValue<Integer>('cols', FCols);
       NewRows := JsonObj.GetValue<Integer>('rows', FRows);
       if (NewCols > 0) and (NewRows > 0) and ((NewCols <> FCols) or (NewRows <> FRows)) then
@@ -809,7 +834,7 @@ var
   ShouldPurge: Boolean;
   ProcExitCode: DWORD;
 begin
-  NowTick := GetTickCount64;
+  NowTick := GGetTickCount64;
   KeysToPurge := TList<Pointer>.Create;
   try
     TMonitor.Enter(FLock);
@@ -827,7 +852,12 @@ begin
         if Session.Closed then
           ShouldPurge := True
         else if Assigned(Session.ConPty) and (Session.ConPty.ProcessHandle <> 0) and
-          GetExitCodeProcess(Session.ConPty.ProcessHandle, ProcExitCode) and (ProcExitCode <> STILL_ACTIVE) then
+{$IFDEF MSWINDOWS}
+          GetExitCodeProcess(Session.ConPty.ProcessHandle, ProcExitCode) and (ProcExitCode <> STILL_ACTIVE)
+{$ELSE}
+          not Session.ConPty.Running
+{$ENDIF}
+          then
           ShouldPurge := True
         else if (Session.WTStream = nil) and ((NowTick - Session.ConnectedTick) > 15000) then
           ShouldPurge := True
@@ -887,7 +917,7 @@ var
   Info: TGTermSessionInfo;
   NowTick: UInt64;
 begin
-  NowTick := GetTickCount64;
+  NowTick := GGetTickCount64;
   List := TList<TGTermSessionInfo>.Create;
   try
     TMonitor.Enter(FLock);

@@ -24,9 +24,7 @@
 
 unit Http3.Server;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 {$ALIGN 8}
 {$MINENUMSIZE 4}
 
@@ -35,11 +33,18 @@ unit Http3.Server;
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   System.SysUtils,
   System.Classes,
   System.SyncObjs,
   System.Generics.Collections,
   Winapi.Windows,
+{$ELSE}
+  SysUtils,
+  Classes,
+  SyncObjs,
+  Generics.Collections,
+{$ENDIF}
   Quic.Server,
   MsQuic.Types,
   MsQuic.Errors,
@@ -50,7 +55,11 @@ uses
   WebTransport.Server,
   LsQpack.Loader,
   GLogger,
+{$IFDEF MSWINDOWS}
   System.StrUtils,
+{$ELSE}
+  StrUtils,
+{$ENDIF}
   GRequest;
 
 type
@@ -142,7 +151,7 @@ begin
       FQuicServer.MsQuic.Api.ConnectionShutdown(Conn, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, ErrorCode);
     except
       on E: Exception do
-        Logger.Error('[HTTP/3] Error in ConnectionShutdown: %s', [E.Message]);
+        Logger.Error('[HTTP/3] Error in ConnectionShutdown: %s', [{$IFDEF FPC}string(E.Message){$ELSE}E.Message{$ENDIF}]);
     end;
   end;
 end;
@@ -309,7 +318,7 @@ procedure THttp3Server.OnConnectionOpened(Sender: TObject; Connection: HQUIC; Co
 var
   H3State: THttp3ConnectionState;
 begin
-  if (NegotiatedAlpn <> HTTP3_ALPN_H3) and (NegotiatedAlpn <> AnsiString(FQuicServer.AlpnProtocol)) and (NegotiatedAlpn <> '') then
+  if (NegotiatedAlpn <> AnsiString(HTTP3_ALPN_H3)) and (NegotiatedAlpn <> AnsiString(FQuicServer.AlpnProtocol)) and (Length(NegotiatedAlpn) > 0) then
      Exit;
 
   if Assigned(FWebTransport) and (FQuicServer <> nil) and (FQuicServer.MsQuic <> nil) then
@@ -1107,8 +1116,10 @@ begin
         AppendHdr(HdrBytes);
       end;
 
+{$IFDEF MSWINDOWS}
       H3State.QpackEncoder.EncodeHeader('alt-svc', 'h3=":8443"; ma=86400', EncInst, HdrBytes);
       AppendHdr(HdrBytes);
+{$ENDIF}
 
       for HdrPair in ExtraHeaders do
       begin
@@ -1189,7 +1200,11 @@ begin
       Move(BodyData[0], CurPtr^, BodyLen);
     end;
 
+{$IFDEF MSWINDOWS}
     Status := FQuicServer.MsQuic.Api.StreamSend(StreamHandle, @SendCtx.QuicBuffer, 1, QUIC_SEND_FLAG_FIN, SendCtx);
+{$ELSE}
+    Status := FQuicServer.MsQuic.Api.StreamSend(StreamHandle, @SendCtx.QuicBuffer, 1, QUIC_SEND_FLAG_FIN or QUIC_SEND_FLAG_BUFFERED, SendCtx);
+{$ENDIF}
     if not QuicSucceeded(Status) then
     begin
       FQuicServer.FreeSendCtx(SendCtx);

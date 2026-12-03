@@ -17,6 +17,8 @@
     <File Path="..\src\GResponse.pas"/>
     <File Path="..\src\OverlappedExPool.pas"/>
     <File Path="..\src\WinApiAdditions.pas"/>
+    <File Path="..\src\GHttpsServerTypes.pas"/>
+    <File Path="..\src\GOpenSslApi.pas"/>
     <File Path="src"/>
     <File Path="src\GTerm.AmsiScanner.pas"/>
     <File Path="src\GTerm.AppConfig.pas"/>

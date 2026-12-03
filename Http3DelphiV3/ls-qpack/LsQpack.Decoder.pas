@@ -24,10 +24,16 @@
 
 unit LsQpack.Decoder;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   System.SysUtils, System.Generics.Collections, LsQpack.Types, LsQpack.Loader, LsQpack.Errors;
+{$ELSE}
+  SysUtils, Generics.Collections, LsQpack.Types, LsQpack.Loader, LsQpack.Errors;
+{$ENDIF}
 
 type
   TQpackDecoder = class

@@ -1,12 +1,44 @@
+{
+  MIT License
+
+  Copyright (c) (c) 2026 GECKO-71
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+}
+
 unit GTerm.AmsiScanner;
+
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows,
-  System.SysUtils,
-  System.Classes,
-  System.Math;
+{$ENDIF}
+{$IFDEF FPC}
+  SysUtils, Classes, Math;
+{$ELSE}
+  System.SysUtils, System.Classes, System.Math;
+{$ENDIF}
 
 function IsExecutableBinaryHeader(const ABuffer: Pointer; ALength: NativeUInt): Boolean;
 function IsExecutableBinaryFile(const AFilePath: string): Boolean;
@@ -15,6 +47,7 @@ function ScanFileForThreats(const AFilePath: string; const AContentName: string;
 
 implementation
 
+{$IFDEF MSWINDOWS}
 type
   HAMSICONTEXT = Pointer;
   HAMSISESSION = Pointer;
@@ -24,6 +57,7 @@ type
   TAmsiScanBuffer = function(amsiContext: HAMSICONTEXT; buffer: Pointer; length: ULONG; contentName: LPCWSTR; amsiSession: HAMSISESSION; var result: Integer): HRESULT; stdcall;
   TAmsiCloseSession = procedure(amsiContext: HAMSICONTEXT; amsiSession: HAMSISESSION); stdcall;
   TAmsiUninitialize = procedure(amsiContext: HAMSICONTEXT); stdcall;
+{$ENDIF}
 
 const
   AMSI_RESULT_DETECTED = 32768;
@@ -149,6 +183,7 @@ begin
 end;
 
 function ScanBufferForThreats(const ABuffer: Pointer; ALength: NativeUInt; const AContentName: string; out AThreatMsg: string): Boolean;
+{$IFDEF MSWINDOWS}
 var
   HAmsi: HMODULE;
   pAmsiInitialize: TAmsiInitialize;
@@ -161,6 +196,7 @@ var
   ScanResult: Integer;
   Hr: HRESULT;
   ContentNameW: WideString;
+{$ENDIF}
 begin
   AThreatMsg := '';
   if (ABuffer = nil) or (ALength = 0) then
@@ -172,6 +208,7 @@ begin
     Exit(False);
   end;
 
+{$IFDEF MSWINDOWS}
   HAmsi := LoadLibraryW('amsi.dll');
   if HAmsi = 0 then
   begin
@@ -235,6 +272,7 @@ begin
   finally
     FreeLibrary(HAmsi);
   end;
+{$ENDIF}
 
   Result := True;
 end;
@@ -247,6 +285,7 @@ var
   FStream: TFileStream;
   Buf: array[0..CHUNK_SIZE + OVERLAP - 1] of Byte;
   ReadBytes, TotalReadInChunk: Integer;
+{$IFDEF MSWINDOWS}
   HAmsi: HMODULE;
   pAmsiInitialize: TAmsiInitialize;
   pAmsiOpenSession: TAmsiOpenSession;
@@ -259,6 +298,7 @@ var
   Hr: HRESULT;
   ContentNameW: WideString;
   AmsiReady: Boolean;
+{$ENDIF}
 begin
   AThreatMsg := '';
   if not FileExists(AFilePath) then
@@ -270,6 +310,7 @@ begin
     Exit(False);
   end;
 
+{$IFDEF MSWINDOWS}
   HAmsi := LoadLibraryW('amsi.dll');
   if HAmsi = 0 then
   begin
@@ -311,6 +352,7 @@ begin
     AThreatMsg := 'Security scanner unavailable: Windows AMSI provider failed to initialize';
     Exit(False);
   end;
+{$ENDIF}
 
   try
     try
@@ -318,16 +360,20 @@ begin
     except
       on E: Exception do
       begin
+{$IFDEF MSWINDOWS}
         if GetLastError = 225 then
           AThreatMsg := 'Antivirus real-time protection blocked access to file'
         else
+{$ENDIF}
           AThreatMsg := Format('Failed to open file for security scanning: %s', [E.Message]);
         Exit(False);
       end;
     end;
     try
       TotalReadInChunk := 0;
+{$IFDEF MSWINDOWS}
       ContentNameW := AContentName;
+{$ENDIF}
 
       while FStream.Position < FStream.Size do
       begin
@@ -352,6 +398,7 @@ begin
           Exit(False);
         end;
 
+{$IFDEF MSWINDOWS}
         if AmsiReady then
         begin
           ScanResult := 0;
@@ -366,11 +413,13 @@ begin
             end;
           end;
         end;
+{$ENDIF}
       end;
     finally
       FStream.Free;
     end;
   finally
+{$IFDEF MSWINDOWS}
     if AmsiReady then
     begin
       if Assigned(pAmsiCloseSession) and (Session <> nil) then
@@ -380,6 +429,7 @@ begin
     end;
     if HAmsi <> 0 then
       FreeLibrary(HAmsi);
+{$ENDIF}
   end;
 
   Result := True;

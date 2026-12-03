@@ -24,15 +24,18 @@
 
 unit MsQuic.Certificate;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows, System.SysUtils,
   MsQuic.Types, MsQuic.Configuration, WinApiAdditions;
+{$ELSE}
+  SysUtils, GPlatformCompat,
+  MsQuic.Types, MsQuic.Configuration, WinApiAdditions;
+{$ENDIF}
 
 const
   CERT_STORE_PROV_SYSTEM        = Pointer(10);
@@ -55,11 +58,16 @@ const
   DEFAULT_QUIC_CERT_SUBJECT     = 'localhost';
 
 type
+{$IFDEF MSWINDOWS}
   HCERTSTORE = WinApiAdditions.HCERTSTORE;
   CERT_CONTEXT = WinApiAdditions.CERT_CONTEXT;
   PCCERT_CONTEXT = WinApiAdditions.PCCERT_CONTEXT;
   CRYPT_DATA_BLOB = WinApiAdditions.CRYPT_DATA_BLOB;
   PCRYPT_DATA_BLOB = WinApiAdditions.PCRYPT_DATA_BLOB;
+{$ELSE}
+  HCERTSTORE = Pointer;
+  PCCERT_CONTEXT = Pointer;
+{$ENDIF}
 
   TMsQuicCertificate = class
   private
@@ -106,6 +114,7 @@ type
 
   end;
 
+{$IFDEF MSWINDOWS}
 function CertOpenStore(
   lpszStoreProvider: LPCSTR;
   dwMsgAndCertEncodingType: DWORD;
@@ -151,11 +160,12 @@ function PFXExportCertStoreEx(
   pvReserved: Pointer;
   dwFlags: DWORD
 ): BOOL; stdcall; external 'crypt32.dll' name 'PFXExportCertStoreEx';
+{$ENDIF}
 
 implementation
 
 uses
-  GOpenSslApi, GOpenSslTlsEngine;
+  GOpenSslApi{$IFDEF MSWINDOWS}, GOpenSslTlsEngine{$ENDIF};
 
 const
   CERT_FIND_SHA1_HASH = $00010000;
@@ -165,9 +175,11 @@ const
   CERT_NCRYPT_KEY_SPEC = $FFFFFFFF;
   CRYPT_EXPORTABLE_FLAG = $00000001;
 
+{$IFDEF MSWINDOWS}
 type
   TNCryptDeleteKeyProc = function(hKey: ULONG_PTR; dwFlags: DWORD): LongInt; stdcall;
   TNCryptFreeObjectProc = function(hObject: ULONG_PTR): LongInt; stdcall;
+{$ENDIF}
 
 function TMsQuicCertificate.HexToBytes(const Hex: string): TBytes;
 var
@@ -183,7 +195,7 @@ begin
   SetLength(Result, Length(CleanHex) div 2);
   for I := 1 to Length(CleanHex) div 2 do
   begin
-    if not TryStrToInt('$' + Copy(CleanHex, (I - 1) * 2 + 1, 2), ByteVal) then
+    if not TryStrToInt({$IFDEF FPC}AnsiString('$' + Copy(CleanHex, (I - 1) * 2 + 1, 2)){$ELSE}'$' + Copy(CleanHex, (I - 1) * 2 + 1, 2){$ENDIF}, ByteVal) then
     begin
       Result := nil;
       Exit;
@@ -213,6 +225,7 @@ begin
 end;
 
 procedure TMsQuicCertificate.Clear;
+{$IFDEF MSWINDOWS}
 var
   KeyProv: WinApiAdditions.HCRYPTPROV;
   KeySpec: DWORD;
@@ -278,6 +291,25 @@ begin
   FillChar(FPkcs12, SizeOf(FPkcs12), 0);
   FillChar(FCertFile, SizeOf(FCertFile), 0);
 end;
+{$ELSE}
+begin
+  FEphemeralCertCtx := nil;
+  FEphemeralStore := nil;
+  if FPfxBlob <> nil then
+  begin
+    if FPfxBlobSize > 0 then
+      FillChar(FPfxBlob^, FPfxBlobSize, 0);
+    FreeMem(FPfxBlob);
+    FPfxBlob := nil;
+    FPfxBlobSize := 0;
+  end;
+  FCertFileAnsi := '';
+  FKeyFileAnsi := '';
+  FillChar(FCredConfig, SizeOf(FCredConfig), 0);
+  FillChar(FPkcs12, SizeOf(FPkcs12), 0);
+  FillChar(FCertFile, SizeOf(FCertFile), 0);
+end;
+{$ENDIF}
 
 function TMsQuicCertificate.TryLoadCredentialWithMtls(
   AConfig: TMsQuicConfiguration;
@@ -345,6 +377,7 @@ function TMsQuicCertificate.LoadServerCertificate(
   const AKeyFile: string
 ): Boolean;
 var
+{$IFDEF MSWINDOWS}
   hStoreToSearch, hTmpStore: HCERTSTORE;
   MustCloseStore: Boolean;
   pSearchContext: PCCERT_CONTEXT;
@@ -352,6 +385,7 @@ var
   HashBytes: CRYPT_DATA_BLOB;
   HashData: TBytes;
   FallbackSubject: string;
+{$ENDIF}
   ResolvedCertFile: string;
   ResolvedKeyFile: string;
 begin
@@ -361,6 +395,7 @@ begin
   if AConfig = nil then
     Exit;
 
+{$IFDEF MSWINDOWS}
   if CertHashHex <> '' then
     HashData := HexToBytes(CertHashHex);
 
@@ -373,7 +408,16 @@ begin
     Result := LoadServerCertificateFromFiles(AConfig, ResolvedCertFile, ResolvedKeyFile, AmTLSRequired, AmTLSOptional);
     Exit;
   end;
+{$ELSE}
+  ResolvedCertFile := ACertFile;
+  ResolvedKeyFile := AKeyFile;
+  if not ResolveOpenSslCertAndKeyFiles(StoreName, CertSubjectName, ResolvedCertFile, ResolvedKeyFile) then
+    Exit(False);
+  Result := LoadServerCertificateFromFiles(AConfig, ResolvedCertFile, ResolvedKeyFile, AmTLSRequired, AmTLSOptional);
+  Exit;
+{$ENDIF}
 
+{$IFDEF MSWINDOWS}
   hStoreToSearch := ServerCertStore;
   MustCloseStore := False;
 
@@ -512,6 +556,7 @@ begin
     if MustCloseStore then
       CertCloseStore(hStoreToSearch, 0);
   end;
+{$ENDIF}
 end;
 
 end.

@@ -24,15 +24,40 @@ program D03_HighSpeedFileStreamServer;
   SOFTWARE.
 }
 
-{$APPTYPE CONSOLE}
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
 
+{$IFDEF MSWINDOWS}
+{$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
 {$R *.res}
+{$ENDIF}
 
 uses
-  {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
+{$IFDEF FPC}
+{$IFNDEF FPC_HEAPTRC}
+  cmem,
+{$ENDIF}
+  cthreads,
+  cwstring,
+{$ENDIF}
+  {$IF DEFINED(DCC) AND DEFINED(DEBUG) AND DEFINED(MSWINDOWS)}
   FASTMM5,
   {$IFEND}
   GLogger,
+  GPlatformCompat,
+{$IFDEF FPC}
+  SysUtils,
+  Classes,
+  StrUtils,
+  System.IOUtils,
+  System.JSON,
+  Math,
+  DateUtils,
+{$ELSE}
   System.SysUtils,
   System.Classes,
   System.StrUtils,
@@ -40,6 +65,7 @@ uses
   System.JSON,
   System.Math,
   System.DateUtils,
+{$ENDIF}
   GHttpsServerIOCP in '..\..\src\GHttpsServerIOCP.pas',
   GWebSocket in '..\..\src\GWebSocket.pas',
   GJWTManager in '..\..\src\GJWTManager.pas',
@@ -55,9 +81,13 @@ const
   SERVER_PORT = 8083;
   CertStoreName = 'GHttpsIOCPSvr';
 
+var
+  Server: TGHttpsServerIOCP;
+  StaticHandler: TEndpointEventProc;
+
 procedure ConfigureFastMM;
 begin
-{$IF DEFINED(DCC) AND DEFINED(DEBUG)}
+{$IF DEFINED(DCC) AND DEFINED(DEBUG) AND DEFINED(MSWINDOWS)}
   FastMM_EnterDebugMode;
   FastMM_MessageBoxEvents := [];
   FastMM_LogToFileEvents := FastMM_LogToFileEvents + [mmetUnexpectedMemoryLeakDetail,
@@ -67,17 +97,36 @@ begin
 {$IFEND}
 end;
 
+function GetFileSizeBytes(const APath: string): Int64;
+var
+  FS: TFileStream;
+begin
+  //Result := 0;
+  try
+    FS := TFileStream.Create({$IFDEF FPC}AnsiString(UTF8Encode(APath)){$ELSE}APath{$ENDIF}, fmOpenRead or fmShareDenyNone);
+    try
+      Result := FS.Size;
+    finally
+      FS.Free;
+    end;
+  except
+    Result := 0;
+  end;
+end;
+
 function TryServeStaticFile(const FilePath: string; const ARequest: TRequest; const AResponse: TResponse): Boolean;
 var
   Ext: string;
   ContentType: string;
   FileBytes: TBytes;
   ETagVal: string;
+  FileSize: Int64;
 begin
   Result := False;
-  if not FileExists(FilePath) then Exit;
+  if not GFileExists(FilePath) then
+    Exit;
 
-  Ext := LowerCase(TPath.GetExtension(FilePath));
+  Ext := GLowerCaseASCII(GExtractFileExt(FilePath));
   if Ext = '.html' then
      ContentType := 'text/html; charset=utf-8'
   else if Ext = '.css' then
@@ -93,8 +142,8 @@ begin
   else
      ContentType := 'application/octet-stream';
 
-  var FileSize := TFile.GetSize(FilePath);
-  ETagVal := Format('"%d-%d"', [FileSize, DateTimeToUnix(TFile.GetLastWriteTime(FilePath))]);
+  FileSize := GetFileSizeBytes(FilePath);
+  ETagVal := GFormat('"%d-%d"', [FileSize, DateTimeToUnix(GGetLastWriteTime(FilePath))]);
 
   if (ARequest.Headers.GetHeader('If-None-Match') = ETagVal) then
   begin
@@ -109,7 +158,7 @@ begin
     AResponse.AddFileStreamContent(ContentType, FilePath)
   else
   begin
-    FileBytes := TFile.ReadAllBytes(FilePath);
+    FileBytes := GReadAllBytes(FilePath);
     AResponse.AddBinaryContent(ContentType, FileBytes);
   end;
   Result := True;
@@ -119,13 +168,13 @@ begin
   SERVER_HOST := GetPrimaryIPv4Address;
   ConfigureFastMM;
   try
-    GLog.InitDefault('.\Log\Logger.log', True, True, True, 50, False, 10);
+    GLog.InitDefault(GPathCombine(GExtractFilePath(GParamStr(0)), 'Log', 'D03_HighSpeedFileStreamServer.log'), True, True, True, 50, False, 10);
 
     Logger.Info('=====================================================');
     Logger.Info('  DEMO 03: High-Speed File Stream & Media Server');
     Logger.Info('=====================================================');
 
-    var Server := TGHttpsServerIOCP.Create(SERVER_PORT,
+    Server := TGHttpsServerIOCP.Create(SERVER_PORT,
                                            SERVER_HOST,
                                            CertStoreName,
                                            'Abcd1234Efgh5678Ijkl9012Mnop3456Qrst7890Uvwx1234Yz!',
@@ -190,8 +239,8 @@ begin
             begin
               StartStr := Copy(RangeVal, 1, DashPos - 1);
               EndStr := Copy(RangeVal, DashPos + 1, Length(RangeVal));
-              StartByte := StrToIntDef(StartStr, 0);
-              EndByte := StrToIntDef(EndStr, TotalSize - 1);
+              StartByte := GStrToIntDef(StartStr, 0);
+              EndByte := GStrToIntDef(EndStr, TotalSize - 1);
             end
             else
             begin
@@ -211,7 +260,7 @@ begin
             Move(DummyMedia[StartByte], PartialData[0], ChunkSize);
 
             AResponse.SetStatus(206);
-            AResponse.AddHeader('Content-Range', Format('bytes %d-%d/%d', [StartByte, EndByte, TotalSize]));
+            AResponse.AddHeader('Content-Range', GFormat('bytes %d-%d/%d', [StartByte, EndByte, TotalSize]));
             AResponse.AddHeader('Accept-Ranges', 'bytes');
             AResponse.AddBinaryContent('video/mp4', PartialData);
           end
@@ -241,23 +290,25 @@ begin
           end;
         end);
 
-      Server.RegisterEndpointProc('/', hmGET,
+      StaticHandler :=
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
           WebRootDir, RequestedPath, FullPath: string;
         begin
-          WebRootDir := TPath.Combine(ExtractFilePath(ParamStr(0)), 'www');
+          WebRootDir := GPathCombine(GExtractFilePath(GParamStr(0)), 'www');
           RequestedPath := ARequest.RequestInfo.Path;
           if (RequestedPath = '/') or (RequestedPath = '') then
             RequestedPath := '/index.html';
 
-          FullPath := TPath.Combine(WebRootDir, StringReplace(RequestedPath.TrimLeft(['/', '\']), '/', '\', [rfReplaceAll]));
+          FullPath := GPathCombine(WebRootDir, StringReplace(RequestedPath.TrimLeft(['/', '\']), '/', '\', [rfReplaceAll]));
           if TryServeStaticFile(FullPath, ARequest, AResponse) then Exit;
 
-          FullPath := TPath.Combine(WebRootDir, 'index.html');
+          FullPath := GPathCombine(WebRootDir, 'index.html');
           if not TryServeStaticFile(FullPath, ARequest, AResponse) then
             AResponse.SetNotFound('404 Not Found - DEMO 03 High-Speed File Stream Server');
-        end);
+        end;
+      Server.RegisterEndpointProc('/', hmGET, StaticHandler);
+      Server.RegisterEndpointProc('/*', hmGET, StaticHandler);
 
       if Server.Start then
       begin
@@ -267,7 +318,7 @@ begin
         except
           on EInOutError do ;
         end;
-        Logger.Info(Format('SERVER STARTED: https://%s:%d/ (Host: %s, Port: %d)', [SERVER_HOST, SERVER_PORT, SERVER_HOST, SERVER_PORT]));
+        Logger.Info(GFormat('SERVER STARTED: https://%s:%d/ (Host: %s, Port: %d)', [SERVER_HOST, SERVER_PORT, SERVER_HOST, SERVER_PORT]));
         if FindCmdLineSwitch('daemon', True) then
         begin
           Logger.Info('Running in daemon mode. Press Ctrl+C or kill process to stop.');
@@ -292,12 +343,12 @@ begin
       begin
         try
           Writeln;
-          Writeln(Format('CRITICAL ERROR: Failed to start server on https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
+          Writeln(GFormat('CRITICAL ERROR: Failed to start server on https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
           Writeln;
         except
           on EInOutError do ;
         end;
-        Logger.Error(Format('Failed to start HTTPS IOCP server on host %s port %d.', [SERVER_HOST, SERVER_PORT]));
+        Logger.Error(GFormat('Failed to start HTTPS IOCP server on host %s port %d.', [SERVER_HOST, SERVER_PORT]));
       end;
     finally
       Server.Free;
@@ -307,7 +358,7 @@ begin
   except
     on E: Exception do
     begin
-      Logger.Error('Critical server error: ' + E.ClassName + ': ' + E.Message);
+      Logger.Error('Critical server error: ' + string(E.ClassName) + ': ' + string(E.Message));
     end;
   end;
 end.

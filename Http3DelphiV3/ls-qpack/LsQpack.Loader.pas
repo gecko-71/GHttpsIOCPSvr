@@ -24,10 +24,16 @@
 
 unit LsQpack.Loader;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   System.SysUtils, Winapi.Windows, LsQpack.Types, LsQpack.Errors;
+{$ELSE}
+  SysUtils, GPlatformCompat, LsQpack.Types, LsQpack.Errors;
+{$ENDIF}
 
 type
 
@@ -77,7 +83,7 @@ type
 
   TLsQpackLoader = class
   private
-    FDllHandle: THandle;
+    FDllHandle: {$IFDEF MSWINDOWS}THandle{$ELSE}TGLibHandle{$ENDIF};
     FLoaded: Boolean;
     procedure ResolveEntryPoints;
     procedure ClearEntryPoints;
@@ -124,6 +130,7 @@ end;
 
 procedure TLsQpackLoader.ResolveEntryPoints;
 begin
+{$IFDEF MSWINDOWS}
   @lsqpack_enc_preinit := GetProcAddress(FDllHandle, 'lsqpack_enc_preinit');
   @lsqpack_enc_init := GetProcAddress(FDllHandle, 'lsqpack_enc_init');
   @lsqpack_enc_cleanup := GetProcAddress(FDllHandle, 'lsqpack_enc_cleanup');
@@ -137,29 +144,74 @@ begin
   @lsqpack_dec_header_in := GetProcAddress(FDllHandle, 'lsqpack_dec_header_in');
   @lsqpack_dec_cancel_stream := GetProcAddress(FDllHandle, 'lsqpack_dec_cancel_stream');
   @lsqpack_dec_cancel_stream_id := GetProcAddress(FDllHandle, 'lsqpack_dec_cancel_stream_id');
+{$ELSE}
+  lsqpack_enc_preinit := TLsqpackEncPreinit(GGetSharedProcAddress(FDllHandle, 'lsqpack_enc_preinit'));
+  lsqpack_enc_init := TLsqpackEncInit(GGetSharedProcAddress(FDllHandle, 'lsqpack_enc_init'));
+  lsqpack_enc_cleanup := TLsqpackEncCleanup(GGetSharedProcAddress(FDllHandle, 'lsqpack_enc_cleanup'));
+  lsqpack_enc_start_header := TLsqpackEncStartHeader(GGetSharedProcAddress(FDllHandle, 'lsqpack_enc_start_header'));
+  lsqpack_enc_encode := TLsqpackEncEncode(GGetSharedProcAddress(FDllHandle, 'lsqpack_enc_encode'));
+  lsqpack_enc_end_header := TLsqpackEncEndHeader(GGetSharedProcAddress(FDllHandle, 'lsqpack_enc_end_header'));
+
+  lsqpack_dec_init := TLsqpackDecInit(GGetSharedProcAddress(FDllHandle, 'lsqpack_dec_init'));
+  lsqpack_dec_cleanup := TLsqpackDecCleanup(GGetSharedProcAddress(FDllHandle, 'lsqpack_dec_cleanup'));
+  lsqpack_dec_enc_in := TLsqpackDecEncIn(GGetSharedProcAddress(FDllHandle, 'lsqpack_dec_enc_in'));
+  lsqpack_dec_header_in := TLsqpackDecHeaderIn(GGetSharedProcAddress(FDllHandle, 'lsqpack_dec_header_in'));
+  lsqpack_dec_cancel_stream := TLsqpackDecCancelStream(GGetSharedProcAddress(FDllHandle, 'lsqpack_dec_cancel_stream'));
+  lsqpack_dec_cancel_stream_id := TLsqpackDecCancelStreamId(GGetSharedProcAddress(FDllHandle, 'lsqpack_dec_cancel_stream_id'));
+{$ENDIF}
 
   if not Assigned(lsqpack_enc_init) or not Assigned(lsqpack_enc_start_header) or
      not Assigned(lsqpack_enc_encode) or not Assigned(lsqpack_enc_end_header) or
      not Assigned(lsqpack_dec_init) or not Assigned(lsqpack_dec_enc_in) or
      not Assigned(lsqpack_dec_header_in) then
+{$IFDEF MSWINDOWS}
     raise EQpackError.CreateCode('Could not find required entry points in ls-qpack.dll', -3);
+{$ELSE}
+    raise EQpackError.CreateCode('Could not find required entry points in libls-qpack.so', -3);
+{$ENDIF}
 end;
 
 procedure TLsQpackLoader.Start(const ADllPath: string);
+{$IFDEF LINUX}
+var
+  ExeDir: string;
+  CandPath: string;
+{$ENDIF}
 begin
   if FLoaded then
     Exit;
 
+{$IFDEF MSWINDOWS}
   FDllHandle := LoadLibrary(PChar(ADllPath));
   if FDllHandle = 0 then
     raise EQpackError.CreateCode('Failed to load ' + ADllPath, GetLastError);
+{$ELSE}
+  CandPath := ADllPath;
+  if (CandPath = '') or GSameTextASCII({$IFDEF FPC}UTF8ToString(RawByteString(ExtractFileName(AnsiString(UTF8Encode(CandPath))))){$ELSE}ExtractFileName(CandPath){$ENDIF}, 'ls-qpack.dll') then
+  begin
+    ExeDir := ExcludeTrailingPathDelimiter(GExtractFilePath(GParamStr(0)));
+    if GFileExists(ExeDir + '/libls-qpack.so') then
+      CandPath := ExeDir + '/libls-qpack.so'
+    else if GFileExists('/home/ghttps/work/libs/libls-qpack.so') then
+      CandPath := '/home/ghttps/work/libs/libls-qpack.so'
+    else
+      CandPath := 'libls-qpack.so';
+  end;
+  FDllHandle := GLoadSharedLibrary(CandPath, False);
+  if FDllHandle = 0 then
+    raise EQpackError.CreateCode('Failed to load ' + CandPath, -1);
+{$ENDIF}
 
   try
     ResolveEntryPoints;
     FLoaded := True;
   except
     ClearEntryPoints;
+{$IFDEF MSWINDOWS}
     FreeLibrary(FDllHandle);
+{$ELSE}
+    GFreeSharedLibrary(FDllHandle);
+{$ENDIF}
     FDllHandle := 0;
     raise;
   end;
@@ -173,7 +225,11 @@ begin
   ClearEntryPoints;
   if FDllHandle <> 0 then
   begin
+{$IFDEF MSWINDOWS}
     FreeLibrary(FDllHandle);
+{$ELSE}
+    GFreeSharedLibrary(FDllHandle);
+{$ENDIF}
     FDllHandle := 0;
   end;
   FLoaded := False;

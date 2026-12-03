@@ -24,15 +24,45 @@ program D02_JwtSecurityWafServer;
   SOFTWARE.
 }
 
-{$APPTYPE CONSOLE}
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
 
+{$IFDEF MSWINDOWS}
+{$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
 {$R *.res}
+{$ENDIF}
 
 uses
-  {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
+{$IFDEF FPC}
+{$IFNDEF FPC_HEAPTRC}
+  cmem,
+{$ENDIF}
+  cthreads,
+  cwstring,
+{$ENDIF}
+  {$IF DEFINED(DCC) AND DEFINED(DEBUG) AND DEFINED(MSWINDOWS)}
   FASTMM5,
   {$IFEND}
   GLogger,
+{$IFDEF MSWINDOWS}
+  Winapi.WinSock2,
+{$ENDIF}
+  GPlatformCompat,
+{$IFDEF FPC}
+  SysUtils,
+  Classes,
+  StrUtils,
+  System.IOUtils,
+  System.JSON,
+  Math,
+  DateUtils,
+  SyncObjs,
+  Generics.Collections,
+{$ELSE}
   System.SysUtils,
   System.Classes,
   System.StrUtils,
@@ -42,7 +72,7 @@ uses
   System.DateUtils,
   System.SyncObjs,
   System.Generics.Collections,
-  Winapi.WinSock2,
+{$ENDIF}
   GHttpsServerIOCP in '..\..\src\GHttpsServerIOCP.pas',
   GWebSocket in '..\..\src\GWebSocket.pas',
   GJWTManager in '..\..\src\GJWTManager.pas',
@@ -72,10 +102,12 @@ type
 
 var
   GRateLimiter: TRateLimiter;
+  Server: TGHttpsServerIOCP;
+  StaticHandler: TEndpointEventProc;
 
 procedure ConfigureFastMM;
 begin
-{$IF DEFINED(DCC) AND DEFINED(DEBUG)}
+{$IF DEFINED(DCC) AND DEFINED(DEBUG) AND DEFINED(MSWINDOWS)}
   FastMM_EnterDebugMode;
   FastMM_MessageBoxEvents := [];
   FastMM_LogToFileEvents := FastMM_LogToFileEvents + [mmetUnexpectedMemoryLeakDetail,
@@ -146,9 +178,9 @@ var
   ETagVal: string;
 begin
   Result := False;
-  if not FileExists(FilePath) then Exit;
+  if not GFileExists(FilePath) then Exit;
 
-  Ext := LowerCase(TPath.GetExtension(FilePath));
+  Ext := GLowerCaseASCII(GExtractFileExt(FilePath));
   if Ext = '.html' then
   begin
     ContentType := 'text/html; charset=utf-8';
@@ -185,8 +217,8 @@ begin
     CacheControl := 'public, max-age=3600';
   end;
 
-  FileBytes := TFile.ReadAllBytes(FilePath);
-  ETagVal := Format('"%d-%d"', [Length(FileBytes), DateTimeToUnix(TFile.GetLastWriteTime(FilePath))]);
+  FileBytes := GReadAllBytes(FilePath);
+  ETagVal := GFormat('"%d-%d"', [Length(FileBytes), DateTimeToUnix(GGetLastWriteTime(FilePath))]);
 
   if (ARequest.Headers.GetHeader('If-None-Match') = ETagVal) then
   begin
@@ -207,7 +239,7 @@ begin
   SERVER_HOST := GetPrimaryIPv4Address;
   ConfigureFastMM;
   try
-    GLog.InitDefault('.\Log\Logger.log', True, True, True, 50, False, 10);
+    GLog.InitDefault(GPathCombine(GExtractFilePath(GParamStr(0)), 'Log', 'D02_JwtSecurityWafServer.log'), True, True, True, 50, False, 10);
 
     Logger.Info('=====================================================');
     Logger.Info('  DEMO 02: JWT Security & WAF Protection Server');
@@ -215,7 +247,7 @@ begin
 
     GRateLimiter := TRateLimiter.Create;
     try
-      var Server := TGHttpsServerIOCP.Create(SERVER_PORT, SERVER_HOST, CertStoreName, SECRET_KEY, 2000, 1000000);
+      Server := TGHttpsServerIOCP.Create(SERVER_PORT, SERVER_HOST, CertStoreName, SECRET_KEY, 2000, 1000000);
       try
         Server.SetSSLShutdownOptions(True, 200);
 
@@ -407,7 +439,7 @@ begin
             end;
           end);
 
-        Server.RegisterEndpointProc('/', hmGET,
+        StaticHandler :=
           procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
           var
             ClientIP, WebRootDir, RequestedPath, FullPath: string;
@@ -428,26 +460,28 @@ begin
               Exit;
             end;
 
-            WebRootDir := TPath.Combine(ExtractFilePath(ParamStr(0)), 'www');
+            WebRootDir := GPathCombine(GExtractFilePath(GParamStr(0)), 'www');
             RequestedPath := ARequest.RequestInfo.Path;
             if (RequestedPath = '/') or (RequestedPath = '') then
               RequestedPath := '/index.html';
 
-            FullPath := TPath.Combine(WebRootDir, StringReplace(RequestedPath.TrimLeft(['/', '\']), '/', '\', [rfReplaceAll]));
+            FullPath := GPathCombine(WebRootDir, StringReplace(RequestedPath.TrimLeft(['/', '\']), '/', '\', [rfReplaceAll]));
             if TryServeStaticFile(FullPath, ARequest, AResponse) then
                Exit;
 
-            FullPath := TPath.Combine(WebRootDir, 'index.html');
+            FullPath := GPathCombine(WebRootDir, 'index.html');
             if not TryServeStaticFile(FullPath, ARequest, AResponse) then
                AResponse.SetNotFound('404 Not Found - DEMO 02 JWT Security & WAF Server');
-          end);
+          end;
+        Server.RegisterEndpointProc('/', hmGET, StaticHandler);
+        Server.RegisterEndpointProc('/*', hmGET, StaticHandler);
 
 
         if Server.Start then
         begin
           Writeln;
           Writeln;
-          Logger.Info(Format('Server started: https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
+          Logger.Info(GFormat('Server started: https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
           Logger.Info('Press [ENTER] to stop the server...');
           Readln;
           Server.Stop;
@@ -455,9 +489,9 @@ begin
         else
         begin
           Writeln;
-          Writeln(Format('CRITICAL ERROR: Failed to start server on https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
+          Writeln(GFormat('CRITICAL ERROR: Failed to start server on https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
           Writeln;
-          Logger.Error(Format('Failed to start HTTPS IOCP server on host %s port %d.', [SERVER_HOST, SERVER_PORT]));
+          Logger.Error(GFormat('Failed to start HTTPS IOCP server on host %s port %d.', [SERVER_HOST, SERVER_PORT]));
         end;
       finally
         Server.Free;
@@ -470,7 +504,7 @@ begin
   except
     on E: Exception do
     begin
-      Logger.Error('Critical server error: ' + E.ClassName + ': ' + E.Message);
+      Logger.Error('Critical server error: ' + string(E.ClassName) + ': ' + string(E.Message));
     end;
   end;
 end.

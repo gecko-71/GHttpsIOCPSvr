@@ -24,16 +24,44 @@ program D01_StaticAndSpaServer;
   SOFTWARE.
 }
 
-{$APPTYPE CONSOLE}
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
 
+{$IFDEF MSWINDOWS}
+{$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
 {$R *.res}
+{$ENDIF}
 
 uses
-  {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
+{$IFDEF FPC}
+{$IFNDEF FPC_HEAPTRC}
+  cmem,
+{$ENDIF}
+  cthreads,
+  cwstring,
+{$ENDIF}
+  {$IF DEFINED(DCC) AND DEFINED(DEBUG) AND DEFINED(MSWINDOWS)}
   FASTMM5,
   {$IFEND}
   GLogger,
+{$IFDEF FPC}
+  SysUtils,
+  GPlatformCompat,
+  Classes,
+  StrUtils,
+  System.IOUtils,
+  System.JSON,
+  Math,
+  DateUtils,
+  SyncObjs,
+  Generics.Collections,
+{$ELSE}
   System.SysUtils,
+  GPlatformCompat,
   System.Classes,
   System.StrUtils,
   System.IOUtils,
@@ -42,6 +70,7 @@ uses
   System.DateUtils,
   System.SyncObjs,
   System.Generics.Collections,
+{$ENDIF}
   GHttpsServerIOCP in '..\..\src\GHttpsServerIOCP.pas',
   GWebSocket in '..\..\src\GWebSocket.pas',
   GJWTManager in '..\..\src\GJWTManager.pas',
@@ -60,10 +89,12 @@ const
 var
   GStartTime: TDateTime;
   GRequestsProcessed: Int64 = 0;
+  Server: TGHttpsServerIOCP;
+  StaticHandler: TEndpointEventProc;
 
 procedure ConfigureFastMM;
 begin
-{$IF DEFINED(DCC) AND DEFINED(DEBUG)}
+{$IF DEFINED(DCC) AND DEFINED(DEBUG) AND DEFINED(MSWINDOWS)}
   FastMM_EnterDebugMode;
   FastMM_MessageBoxEvents := [];
   FastMM_LogToFileEvents := FastMM_LogToFileEvents + [mmetUnexpectedMemoryLeakDetail,
@@ -81,10 +112,10 @@ var
   ETagVal: string;
 begin
   Result := False;
-  if not FileExists(FilePath) then
+  if not GFileExists(FilePath) then
      Exit;
 
-  Ext := LowerCase(TPath.GetExtension(FilePath));
+  Ext := GLowerCaseASCII(GExtractFileExt(FilePath));
   if Ext = '.html' then
      ContentType := 'text/html; charset=utf-8'
   else if Ext = '.css' then
@@ -102,8 +133,8 @@ begin
   else
      ContentType := 'application/octet-stream';
 
-  FileBytes := TFile.ReadAllBytes(FilePath);
-  ETagVal := Format('"%d-%d"', [Length(FileBytes), DateTimeToUnix(TFile.GetLastWriteTime(FilePath))]);
+  FileBytes := GReadAllBytes(FilePath);
+  ETagVal := GFormat('"%d-%d"', [Length(FileBytes), DateTimeToUnix(GGetLastWriteTime(FilePath))]);
 
   if (ARequest.Headers.GetHeader('If-None-Match') = ETagVal) then
   begin
@@ -124,7 +155,7 @@ begin
   SERVER_HOST := GetPrimaryIPv4Address;
   ConfigureFastMM;
   try
-    GLog.InitDefault('.\Log\Logger.log', True, True, True, 50, False, 10);
+    GLog.InitDefault(GPathCombine(GExtractFilePath(GParamStr(0)), 'Log', 'D01_StaticAndSpaServer.log'), True, True, True, 50, False, 10);
 
     GStartTime := Now;
 
@@ -132,13 +163,65 @@ begin
     Logger.Info('  DEMO 01: Static File Server & SPA Fallback Router');
     Logger.Info('=====================================================');
 
-    var Server := TGHttpsServerIOCP.Create(SERVER_PORT, SERVER_HOST,
+    Server := TGHttpsServerIOCP.Create(SERVER_PORT, SERVER_HOST,
                                            CertStoreName,
                                            'Abcd1234Efgh5678Ijkl9012Mnop3456Qrst7890Uvwx1234Yz!',
                                            2000,
                                            1000000);
     try
       Server.SetSSLShutdownOptions(True, 200);
+{$IFDEF MSWINDOWS}
+      Server.TlsProvider := GetConfiguredTlsProvider(tpSchannel);
+      if Server.TlsProvider = tpOpenSSL then
+      begin
+        Server.TlsCertFile := GetConfiguredTlsCertFile;
+        Server.TlsKeyFile := GetConfiguredTlsKeyFile;
+        if (Server.TlsCertFile = '') or (Server.TlsKeyFile = '') then
+        begin
+          Server.TlsCertFile := GPathCombine(GExtractFilePath(GParamStr(0)), GPathCombine('certs', 'localhost.crt'));
+          Server.TlsKeyFile := GPathCombine(GExtractFilePath(GParamStr(0)), GPathCombine('certs', 'localhost.key'));
+          if not GFileExists(Server.TlsCertFile) then
+          begin
+            Server.TlsCertFile := GPathCombine('certs', 'localhost.crt');
+            Server.TlsKeyFile := GPathCombine('certs', 'localhost.key');
+          end;
+          if not GFileExists(Server.TlsCertFile) then
+          begin
+            Server.TlsCertFile := GPathCombine(GExtractFilePath(GParamStr(0)), GPathCombine('certs', 'server.crt'));
+            Server.TlsKeyFile := GPathCombine(GExtractFilePath(GParamStr(0)), GPathCombine('certs', 'server.key'));
+          end;
+          if not GFileExists(Server.TlsCertFile) then
+          begin
+            Server.TlsCertFile := GPathCombine('certs', 'server.crt');
+            Server.TlsKeyFile := GPathCombine('certs', 'server.key');
+          end;
+        end;
+      end;
+{$ELSE}
+      Server.TlsProvider := tpOpenSSL;
+      Server.TlsCertFile := GetConfiguredTlsCertFile;
+      Server.TlsKeyFile := GetConfiguredTlsKeyFile;
+      if (Server.TlsCertFile = '') or (Server.TlsKeyFile = '') then
+      begin
+        Server.TlsCertFile := GPathCombine(GExtractFilePath(GParamStr(0)), GPathCombine('certs', 'localhost.crt'));
+        Server.TlsKeyFile := GPathCombine(GExtractFilePath(GParamStr(0)), GPathCombine('certs', 'localhost.key'));
+        if not GFileExists(Server.TlsCertFile) then
+        begin
+          Server.TlsCertFile := GPathCombine('certs', 'localhost.crt');
+          Server.TlsKeyFile := GPathCombine('certs', 'localhost.key');
+        end;
+        if not GFileExists(Server.TlsCertFile) then
+        begin
+          Server.TlsCertFile := GPathCombine(GExtractFilePath(GParamStr(0)), GPathCombine('certs', 'server.crt'));
+          Server.TlsKeyFile := GPathCombine(GExtractFilePath(GParamStr(0)), GPathCombine('certs', 'server.key'));
+        end;
+        if not GFileExists(Server.TlsCertFile) then
+        begin
+          Server.TlsCertFile := GPathCombine('certs', 'server.crt');
+          Server.TlsKeyFile := GPathCombine('certs', 'server.key');
+        end;
+      end;
+{$ENDIF}
 
       Server.RegisterEndpointProc('/api/status', hmGET,
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
@@ -181,49 +264,51 @@ begin
           end;
         end);
 
-      Server.RegisterEndpointProc('/', hmGET,
+      StaticHandler :=
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
-          ReqPath, LocalPath, WebRootDir, ExeDir: string;
+          ReqPath, LocalPath, WebRootDir, ExeDir, RelPath: string;
         begin
           TInterlocked.Increment(GRequestsProcessed);
-          ExeDir := ExtractFilePath(ParamStr(0));
-          WebRootDir := TPath.Combine(ExeDir, 'www');
-          if not TDirectory.Exists(WebRootDir) then
-            WebRootDir := TPath.GetFullPath(TPath.Combine(ExeDir, '..\..\www'));
-          if not TDirectory.Exists(WebRootDir) then
-            WebRootDir := TPath.GetFullPath(TPath.Combine(ExeDir, '..\..\DEMO\01_StaticAndSpaServer\www'));
-          if not TDirectory.Exists(WebRootDir) then
-            WebRootDir := TPath.GetFullPath('DEMO\01_StaticAndSpaServer\www');
-          if not TDirectory.Exists(WebRootDir) then
-            WebRootDir := TPath.GetFullPath('www');
+          ExeDir := GExtractFilePath(GParamStr(0));
+          WebRootDir := GPathCombine(ExeDir, 'www');
+          if not GDirectoryExists(WebRootDir) then
+            WebRootDir := GGetFullPath(GPathCombine(ExeDir, '..\..\www'));
+          if not GDirectoryExists(WebRootDir) then
+            WebRootDir := GGetFullPath(GPathCombine(ExeDir, '..\..\DEMO\01_StaticAndSpaServer\www'));
+          if not GDirectoryExists(WebRootDir) then
+            WebRootDir := GGetFullPath('DEMO\01_StaticAndSpaServer\www');
+          if not GDirectoryExists(WebRootDir) then
+            WebRootDir := GGetFullPath('www');
 
           ReqPath := ARequest.RequestInfo.Path;
-          var RelPath := ReqPath;
+          RelPath := ReqPath;
           while (RelPath <> '') and ((RelPath[1] = '/') or (RelPath[1] = '\')) do
             Delete(RelPath, 1, 1);
           RelPath := StringReplace(RelPath, '/', '\', [rfReplaceAll]);
 
           if RelPath = '' then
-            LocalPath := TPath.Combine(WebRootDir, 'index.html')
+            LocalPath := GPathCombine(WebRootDir, 'index.html')
           else
-            LocalPath := TPath.Combine(WebRootDir, RelPath);
+            LocalPath := GPathCombine(WebRootDir, RelPath);
 
           if not TryServeStaticFile(LocalPath, ARequest, AResponse) then
           begin
-            LocalPath := TPath.Combine(WebRootDir, 'index.html');
+            LocalPath := GPathCombine(WebRootDir, 'index.html');
             if not TryServeStaticFile(LocalPath, ARequest, AResponse) then
             begin
               AResponse.SetNotFound('Static assets directory not found.');
             end;
           end;
-        end);
+        end;
+      Server.RegisterEndpointProc('/', hmGET, StaticHandler);
+      Server.RegisterEndpointProc('/*', hmGET, StaticHandler);
 
       if Server.Start then
       begin
         Writeln;
         Writeln;
-        Logger.Info(Format('SERVER STARTED: https://%s:%d/ (Host: %s, Port: %d)', [SERVER_HOST, SERVER_PORT, SERVER_HOST, SERVER_PORT]));
+        Logger.Info(GFormat('SERVER STARTED: https://%s:%d/ (Host: %s, Port: %d)', [SERVER_HOST, SERVER_PORT, SERVER_HOST, SERVER_PORT]));
         Logger.Info('Press [ENTER] to stop the demo server...');
         Readln;
         Server.Stop;
@@ -231,9 +316,9 @@ begin
       else
       begin
         Writeln;
-        Writeln(Format('CRITICAL ERROR: Failed to start server on https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
+        Writeln(GFormat('CRITICAL ERROR: Failed to start server on https://%s:%d/', [SERVER_HOST, SERVER_PORT]));
         Writeln;
-        Logger.Error(Format('Failed to start HTTPS IOCP server on host %s port %d.', [SERVER_HOST, SERVER_PORT]));
+        Logger.Error(GFormat('Failed to start HTTPS IOCP server on host %s port %d.', [SERVER_HOST, SERVER_PORT]));
       end;
     finally
       Server.Free;
@@ -243,7 +328,7 @@ begin
   except
     on E: Exception do
     begin
-      Logger.Error('Critical server error: ' + E.ClassName + ': ' + E.Message);
+      Logger.Error('Critical server error: ' + string(E.ClassName) + ': ' + string(E.Message));
     end;
   end;
 end.

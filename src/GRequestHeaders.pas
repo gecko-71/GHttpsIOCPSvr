@@ -23,12 +23,20 @@
 }
 unit GRequestHeaders;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF FPC}
+  SysUtils,
+  Classes,
+  Generics.Collections,
+{$ELSE}
   System.SysUtils,
   System.Classes,
   System.Generics.Collections,
+{$ENDIF}
   GLogger,
   GRequestBody,
   GRequestTypes,

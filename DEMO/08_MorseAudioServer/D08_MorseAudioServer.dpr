@@ -24,24 +24,49 @@
 
 program D08_MorseAudioServer;
 
-{$APPTYPE CONSOLE}
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
 
-{$R *.res}
+{$IFDEF MSWINDOWS}
+{$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$IFNDEF FPC}
+  {$R *.res}
+{$ENDIF}
 
 uses
+  {$IFDEF FPC}
+  {$IFNDEF FPC_HEAPTRC}
+    cmem,
+  {$ENDIF}
+    cthreads,
+    cwstring,
+  {$ENDIF}
   {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
   FASTMM5,
   {$IFEND}
   GLogger,
+  {$IFDEF FPC}
+  SysUtils,
+  Classes,
+  Generics.Collections,
+  SyncObjs,
+  DateUtils,
+  StrUtils,
+  Math,
+  {$ELSE}
   System.SysUtils,
   System.Classes,
   System.Generics.Collections,
   System.SyncObjs,
   System.DateUtils,
   System.StrUtils,
+  System.Math,
+  {$ENDIF}
   System.IOUtils,
   System.JSON,
-  System.Math,
   System.NetEncoding,
   GWebSocket in '..\..\src\GWebSocket.pas',
   GHttpsServerIOCP in '..\..\src\GHttpsServerIOCP.pas',
@@ -50,7 +75,10 @@ uses
   GRequestBody in '..\..\src\GRequestBody.pas',
   GResponse in '..\..\src\GResponse.pas',
   OverlappedExPool in '..\..\src\OverlappedExPool.pas',
-  WinApiAdditions in '..\..\src\WinApiAdditions.pas';
+  {$IFDEF MSWINDOWS}
+  WinApiAdditions in '..\..\src\WinApiAdditions.pas',
+  {$ENDIF}
+  GPlatformCompat in '..\..\src\GPlatformCompat.pas';
 
 procedure ConfigureFastMM;
 begin
@@ -333,6 +361,8 @@ end;
 { TMorseBroadcastThread }
 
 constructor TMorseBroadcastThread.Create(AServer: TGHttpsServerIOCP; const AText: string);
+var
+  E: TMorseElement;
 begin
   inherited Create(False);
   FreeOnTerminate := False;
@@ -340,9 +370,10 @@ begin
   FText := AText;
   FElements := TMorseHelper.GetElements(FText);
   FTotalDurationMs := 0;
-  for var E in FElements do
+  for E in FElements do
     Inc(FTotalDurationMs, E.DurationMs);
-  if FTotalDurationMs = 0 then FTotalDurationMs := 1000;
+  if FTotalDurationMs = 0 then
+    FTotalDurationMs := 1000;
   FStartTime := Now;
   FCriticalSection := TCriticalSection.Create;
 end;
@@ -451,7 +482,7 @@ begin
     PosEq := Pos('=', Pair);
     if PosEq > 0 then
     begin
-      if SameText(Copy(Pair, 1, PosEq - 1), AParamName) then
+      if GSameTextASCII(Copy(Pair, 1, PosEq - 1), AParamName) then
       begin
         Result := TNetEncoding.URL.Decode(Copy(Pair, PosEq + 1, Length(Pair)));
         Exit;
@@ -482,16 +513,16 @@ function GetWebRootDir: string;
 var
   ExeDir: string;
 begin
-  ExeDir := ExtractFilePath(ParamStr(0));
-  Result := TPath.Combine(ExeDir, 'www');
-  if not TDirectory.Exists(Result) then
-    Result := TPath.GetFullPath(TPath.Combine(ExeDir, '..\..\www'));
-  if not TDirectory.Exists(Result) then
-    Result := TPath.GetFullPath(TPath.Combine(ExeDir, '..\..\DEMO\08_MorseAudioServer\www'));
-  if not TDirectory.Exists(Result) then
-    Result := TPath.GetFullPath('DEMO\08_MorseAudioServer\www');
-  if not TDirectory.Exists(Result) then
-    Result := TPath.GetFullPath('www');
+  ExeDir := GExtractFilePath(GParamStr(0));
+  Result := GPathCombine(ExeDir, 'www');
+  if not GDirectoryExists(Result) then
+    Result := GGetFullPath(GPathCombine(ExeDir, '..\..\www'));
+  if not GDirectoryExists(Result) then
+    Result := GGetFullPath(GPathCombine(ExeDir, '..\..\DEMO\08_MorseAudioServer\www'));
+  if not GDirectoryExists(Result) then
+    Result := GGetFullPath('DEMO\08_MorseAudioServer\www');
+  if not GDirectoryExists(Result) then
+    Result := GGetFullPath('www');
 end;
 
 function TryServeStaticFile(const AFilePath: string; const ARequest: TRequest; const AResponse: TResponse): Boolean;
@@ -500,7 +531,7 @@ var
   LFileStream: TFileStream;
 begin
   Result := False;
-  if not TFile.Exists(AFilePath) then
+  if not GFileExists(AFilePath) then
      Exit;
 
   try
@@ -515,7 +546,7 @@ begin
 
     AResponse.SetStatus(200);
     AResponse.AddHeader('Cache-Control', 'no-cache');
-    AResponse.AddBinaryContent(GetMimeType(TPath.GetExtension(AFilePath)), LFileBytes);
+    AResponse.AddBinaryContent(GetMimeType(GExtractFileExt(AFilePath)), LFileBytes);
     Result := True;
   except
     on E: Exception do
@@ -523,19 +554,24 @@ begin
   end;
 end;
 
+var
+  WebRootDir: string;
+  Server: TGHttpsServerIOCP;
+  BroadcastThread: TMorseBroadcastThread;
+  StaticHandler: TEndpointEventProc;
 begin
   ConfigureFastMM;
   try
-    GLog.InitDefault('.\Log\Logger.log', True, True, True, 50, False, 10);
+    GLog.InitDefault(GPathCombine(GExtractFilePath(GParamStr(0)), 'Log', 'D08_MorseAudioServer.log'), True, True, True, 50, False, 10);
 
     Logger.Info('=====================================================');
     Logger.Info('  DEMO 08: Morse Audio Radio Server (IOCP)');
     Logger.Info('=====================================================');
 
-    var WebRootDir := GetWebRootDir;
+    WebRootDir := GetWebRootDir;
     Logger.Info('Web Root Directory: ' + WebRootDir);
 
-    var Server := TGHttpsServerIOCP.Create(SERVER_PORT, GetPrimaryIPv4Address, CertStoreName, 'YourSuperSecretKeyThatIsVeryLongAndVerySecure123!', 2000, 1000000);
+    Server := TGHttpsServerIOCP.Create(SERVER_PORT, GetPrimaryIPv4Address, CertStoreName, 'YourSuperSecretKeyThatIsVeryLongAndVerySecure123!', 2000, 1000000);
     try
       Server.SetSSLShutdownOptions(True, 200);
 
@@ -652,7 +688,7 @@ begin
             Session.SendText(GBroadcastThread.GetSyncPayload);
         end);
 
-      Server.RegisterEndpointProc('/', hmGET,
+      StaticHandler :=
         procedure(Sender: TObject; const ARequest: TRequest; const AResponse: TResponse; AServer: TGHttpsServerIOCP)
         var
           RelPath, FullPath: string;
@@ -663,21 +699,23 @@ begin
 
           if RelPath = '' then
              RelPath := 'index.html';
-          FullPath := TPath.Combine(WebRootDir, RelPath);
+          FullPath := GPathCombine(WebRootDir, RelPath);
 
           if TryServeStaticFile(FullPath, ARequest, AResponse) then
              Exit;
 
-          FullPath := TPath.Combine(WebRootDir, 'index.html');
+          FullPath := GPathCombine(WebRootDir, 'index.html');
           if not TryServeStaticFile(FullPath, ARequest, AResponse) then
             AResponse.SetNotFound('404 Not Found - DEMO 08 Morse Audio Server');
-        end);
+        end;
+      Server.RegisterEndpointProc('/', hmGET, StaticHandler);
+      Server.RegisterEndpointProc('/*', hmGET, StaticHandler);
 
       if Server.Start then
       begin
-        Logger.Info(Format('Morse Audio Radio server started successfully at https://%s:%d/', [GetPrimaryIPv4Address, SERVER_PORT]));
+        Logger.Info(GFormat('Morse Audio Radio server started successfully at https://%s:%d/', [GetPrimaryIPv4Address, SERVER_PORT]));
 
-        var BroadcastThread := TMorseBroadcastThread.Create(Server, DEFAULT_BROADCAST_TEXT);
+        BroadcastThread := TMorseBroadcastThread.Create(Server, DEFAULT_BROADCAST_TEXT);
         GBroadcastThread := BroadcastThread;
         try
           Logger.Info('Press [ENTER] to stop the demo server...');
@@ -698,6 +736,6 @@ begin
     Logger.Info('Server stopped successfully.');
   except
     on E: Exception do
-      Logger.Error('Critical server error: ' + E.ClassName + ': ' + E.Message);
+      Logger.Error('Critical server error: ' + string(E.ClassName) + ': ' + string(E.Message));
   end;
 end.

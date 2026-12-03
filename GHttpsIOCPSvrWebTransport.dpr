@@ -24,52 +24,78 @@
 
 program GHttpsIOCPSvrWebTransport;
 
-{$APPTYPE CONSOLE}
-{$SETPEOPTFLAGS $0160}
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
 
+{$IFDEF MSWINDOWS}
+{$APPTYPE CONSOLE}
+{$ENDIF}
+{$IFNDEF FPC}
+{$SETPEOPTFLAGS $0160}
 {$R *.res}
+{$ENDIF}
 
 uses
+{$IFDEF FPC}
+{$IFNDEF FPC_HEAPTRC}
+  cmem,
+{$ENDIF}
+  cthreads,
+  cwstring,
+{$ENDIF}
   {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
   FASTMM5,
   {$IFEND}
-  GLogger in 'src\GLogger.pas',
+  GLogger in 'src/GLogger.pas',
+  {$IFDEF MSWINDOWS}
+  Winapi.Windows,
+  {$ENDIF}
+  {$IFDEF FPC}
+  SysUtils,
+  Classes,
+  Generics.Collections,
+  StrUtils,
+  fpjson,
+  jsonparser,
+  {$ELSE}
   System.SysUtils,
   System.Classes,
   System.Generics.Collections,
-  Winapi.Windows,
-  System.NetEncoding,
   System.StrUtils,
+  {$ENDIF}
+  System.NetEncoding,
   System.IOUtils,
   System.JSON,
-  GWebSocket in 'src\GWebSocket.pas',
-  GHttpsServerIOCP in 'src\GHttpsServerIOCP.pas',
-  GJWTManager in 'src\GJWTManager.pas',
-  GRequest in 'src\GRequest.pas',
-  GRequestBody in 'src\GRequestBody.pas',
-  GResponse in 'src\GResponse.pas',
-  OverlappedExPool in 'src\OverlappedExPool.pas',
-  WinApiAdditions in 'src\WinApiAdditions.pas',
-  LsQpack.Loader in 'Http3DelphiV3\ls-qpack\LsQpack.Loader.pas',
-  LsQpack.Types in 'Http3DelphiV3\ls-qpack\LsQpack.Types.pas',
-  Http3.Connection in 'Http3DelphiV3\Http3.Connection.pas',
-  Http3.Frames in 'Http3DelphiV3\Http3.Frames.pas',
-  Http3.Request in 'Http3DelphiV3\Http3.Request.pas',
-  Http3.Response in 'Http3DelphiV3\Http3.Response.pas',
-  Http3.Server in 'Http3DelphiV3\Http3.Server.pas',
-  Http3.Types in 'Http3DelphiV3\Http3.Types.pas',
-  MsQuic.ApiTable in 'Http3DelphiV3\MsQuic.ApiTable.pas',
-  MsQuic.Certificate in 'Http3DelphiV3\MsQuic.Certificate.pas',
-  MsQuic.Configuration in 'Http3DelphiV3\MsQuic.Configuration.pas',
-  MsQuic.Errors in 'Http3DelphiV3\MsQuic.Errors.pas',
-  MsQuic.Listener in 'Http3DelphiV3\MsQuic.Listener.pas',
-  MsQuic.Loader in 'Http3DelphiV3\MsQuic.Loader.pas',
-  MsQuic.Registration in 'Http3DelphiV3\MsQuic.Registration.pas',
-  MsQuic.Types in 'Http3DelphiV3\MsQuic.Types.pas',
-  Quic.Server in 'Http3DelphiV3\Quic.Server.pas',
-  WebTransport.Server in 'Http3DelphiV3\WebTransport.Server.pas',
-  WebTransport.Session in 'Http3DelphiV3\WebTransport.Session.pas',
-  WebTransport.Types in 'Http3DelphiV3\WebTransport.Types.pas';
+  GPlatformCompat in 'src/GPlatformCompat.pas',
+  GWebSocket in 'src/GWebSocket.pas',
+  GHttpsServerIOCP in 'src/GHttpsServerIOCP.pas',
+  GJWTManager in 'src/GJWTManager.pas',
+  GRequest in 'src/GRequest.pas',
+  GRequestBody in 'src/GRequestBody.pas',
+  GResponse in 'src/GResponse.pas',
+  OverlappedExPool in 'src/OverlappedExPool.pas',
+  WinApiAdditions in 'src/WinApiAdditions.pas',
+  LsQpack.Loader in 'Http3DelphiV3/ls-qpack/LsQpack.Loader.pas',
+  LsQpack.Types in 'Http3DelphiV3/ls-qpack/LsQpack.Types.pas',
+  Http3.Connection in 'Http3DelphiV3/Http3.Connection.pas',
+  Http3.Frames in 'Http3DelphiV3/Http3.Frames.pas',
+  Http3.Request in 'Http3DelphiV3/Http3.Request.pas',
+  Http3.Response in 'Http3DelphiV3/Http3.Response.pas',
+  Http3.Server in 'Http3DelphiV3/Http3.Server.pas',
+  Http3.Types in 'Http3DelphiV3/Http3.Types.pas',
+  MsQuic.ApiTable in 'Http3DelphiV3/MsQuic.ApiTable.pas',
+  MsQuic.Certificate in 'Http3DelphiV3/MsQuic.Certificate.pas',
+  MsQuic.Configuration in 'Http3DelphiV3/MsQuic.Configuration.pas',
+  MsQuic.Errors in 'Http3DelphiV3/MsQuic.Errors.pas',
+  MsQuic.Listener in 'Http3DelphiV3/MsQuic.Listener.pas',
+  MsQuic.Loader in 'Http3DelphiV3/MsQuic.Loader.pas',
+  MsQuic.Registration in 'Http3DelphiV3/MsQuic.Registration.pas',
+  MsQuic.Types in 'Http3DelphiV3/MsQuic.Types.pas',
+  Quic.Server in 'Http3DelphiV3/Quic.Server.pas',
+  WebTransport.Server in 'Http3DelphiV3/WebTransport.Server.pas',
+  WebTransport.Session in 'Http3DelphiV3/WebTransport.Session.pas',
+  WebTransport.Types in 'Http3DelphiV3/WebTransport.Types.pas';
 
 procedure ConfigureFastMM;
 begin
@@ -90,16 +116,16 @@ var
   Buffer: TBytes;
   BufferSize, NumWrites, RemainingBytes, i: Int64;
 begin
-  BaseDir := TPath.Combine(ExtractFilePath(ParamStr(0)), ASubDir);
-  FullFilePath := TPath.Combine(BaseDir, AFileName);
+  BaseDir := GPathCombine(GExtractFilePath(GParamStr(0)), ASubDir);
+  FullFilePath := GPathCombine(BaseDir, AFileName);
 
-  if TFile.Exists(FullFilePath) then
+  if GFileExists(FullFilePath) then
     Exit;
 
   try
-    if not TDirectory.Exists(BaseDir) then
-      TDirectory.CreateDirectory(BaseDir);
-    FileStream := TFileStream.Create(FullFilePath, fmCreate);
+    if not GDirectoryExists(BaseDir) then
+      GForceDirectories(BaseDir);
+    FileStream := TFileStream.Create({$IFDEF FPC}AnsiString(UTF8Encode(FullFilePath)){$ELSE}FullFilePath{$ENDIF}, fmCreate);
     try
       BufferSize := 65536;
       SetLength(Buffer, BufferSize);
@@ -118,9 +144,9 @@ begin
   except
     on E: Exception do
     begin
-      Logger.Error(Format('Failed to generate test file "%s". Error: %s', [FullFilePath, E.Message]));
-      if TFile.Exists(FullFilePath) then
-        TFile.Delete(FullFilePath);
+      Logger.Error(GFormat('Failed to generate test file "%s". Error: %s', [FullFilePath, string(E.Message)]));
+      if GFileExists(FullFilePath) then
+        GDeleteFile(FullFilePath);
       raise;
     end;
   end;
@@ -128,7 +154,7 @@ end;
 
 function GetWebTransportDemoHTML: string;
 begin
-  Result := Format(
+  Result := GFormat(
     '<!DOCTYPE html>' + sLineBreak +
     '<html lang="en">' + sLineBreak +
     '<head>' + sLineBreak +
@@ -221,23 +247,27 @@ begin
   S2 := '/' + SwitchName;
   for i := 1 to ParamCount do
   begin
-    Arg := ParamStr(i);
-    if SameText(Arg, S1) or SameText(Arg, S2) then
+    Arg := GParamStr(i);
+    if GSameTextASCII(Arg, S1) or GSameTextASCII(Arg, S2) then
     begin
-      if (i < ParamCount) and not StartsStr('-', ParamStr(i + 1)) and not StartsStr('/', ParamStr(i + 1)) then
+{$IFDEF MSWINDOWS}
+      if (i < ParamCount) and not GStartsTextASCII('-', GParamStr(i + 1)) and not GStartsTextASCII('/', GParamStr(i + 1)) then
+{$ELSE}
+      if (i < ParamCount) and not GStartsTextASCII('-', GParamStr(i + 1)) then
+{$ENDIF}
       begin
-        Value := ParamStr(i + 1);
+        Value := GParamStr(i + 1);
         Result := True;
         Exit;
       end;
     end
-    else if StartsText(S1 + ':', Arg) or StartsText(S2 + ':', Arg) then
+    else if GStartsTextASCII(S1 + ':', Arg) or GStartsTextASCII(S2 + ':', Arg) then
     begin
       Value := Copy(Arg, Length(S1) + 2, MaxInt);
       Result := True;
       Exit;
     end
-    else if StartsText(S1 + '=', Arg) or StartsText(S2 + '=', Arg) then
+    else if GStartsTextASCII(S1 + '=', Arg) or GStartsTextASCII(S2 + '=', Arg) then
     begin
       Value := Copy(Arg, Length(S1) + 2, MaxInt);
       Result := True;
@@ -246,6 +276,33 @@ begin
   end;
 end;
 
+var
+  LoggingDisabled: Boolean;
+  CertStoreName: string;
+  SubjectNameParam: string;
+  CustomCertStore: string;
+  CustomSubject: string;
+  HttpPortParam: Word;
+  HttpsPortParam: Word;
+  ModeParam: TServerProtocolMode;
+  HttpActionParam: THttpActionOnDualMode;
+  KeepAliveParam: Boolean;
+  HttpPortStr: string;
+  HttpsPortStr: string;
+  ModeStr: string;
+  ActionStr: string;
+  P: Integer;
+  Server: TGHttpsServerIOCP;
+  BindParam, HttpBindParam, HttpsBindParam, Http3BindParam: string;
+  IpTimeoutStr: string;
+  TimeoutVal: Int64;
+  mTLSParam: string;
+  SniParam: string;
+  AlpnParam: string;
+  RetryParam: string;
+  CaCertPath: string;
+  WsOriginsParam: string;
+  WtOriginsParam: string;
 begin
   SetInOutRes(0);
   if FindCmdLineSwitch('help', True) or FindCmdLineSwitch('h', True) or
@@ -258,37 +315,35 @@ begin
   PrepareTestFile(DOWNLOAD_DIR, DOWNLAD_FILE, 10 * 1024 * 1024);
   ConfigureFastMM;
   try
-    var LoggingDisabled := FindCmdLineSwitch('nolog', True) or
-                           FindCmdLineSwitch('disable-log', True) or
-                           FindCmdLineSwitch('no-log', True);
+    LoggingDisabled := FindCmdLineSwitch('nolog', True) or
+                       FindCmdLineSwitch('disable-log', True) or
+                       FindCmdLineSwitch('no-log', True);
 
-    GLog.InitDefault('.\Log\GHttpsIOCPSvrWebTransport.log', not LoggingDisabled, True, True, 50, False, 60);
+    GLog.InitDefault(GPathCombine(GExtractFilePath(GParamStr(0)), 'Log', 'GHttpsIOCPSvrWebTransport.log'), not LoggingDisabled, True, True, 50, False, 60);
 
-    var CertStoreName: string := 'GHttpsIOCPSvr';
-    var SubjectNameParam: string := GetPrimaryIPv4Address;
-    var CustomCertStore: string;
-    if FindCmdLineSwitch('certstore', CustomCertStore, True) and (CustomCertStore <> '') then
+    CertStoreName := 'GHttpsIOCPSvr';
+    SubjectNameParam := GetPrimaryIPv4Address;
+    if GetCmdLineOption('certstore', CustomCertStore) and (CustomCertStore <> '') then
     begin
       CertStoreName := CustomCertStore;
-      Logger.Info(Format('Using custom Certificate Store: "%s"', [CertStoreName]));
+      Logger.Info(GFormat('Using custom Certificate Store: "%s"', [CertStoreName]));
     end
     else
-      Logger.Info(Format('Using default Certificate Store: "%s"', [CertStoreName]));
+      Logger.Info(GFormat('Using default Certificate Store: "%s"', [CertStoreName]));
 
-    var CustomSubject: string;
-    if FindCmdLineSwitch('subject', CustomSubject, True) and (CustomSubject <> '') then
+    if GetCmdLineOption('subject', CustomSubject) and (CustomSubject <> '') then
     begin
       SubjectNameParam := CustomSubject;
-      Logger.Info(Format('Using custom Certificate Subject: "%s"', [SubjectNameParam]));
+      Logger.Info(GFormat('Using custom Certificate Subject: "%s"', [SubjectNameParam]));
     end
     else
-      Logger.Info(Format('Using default Certificate Subject: "%s"', [SubjectNameParam]));
+      Logger.Info(GFormat('Using default Certificate Subject: "%s"', [SubjectNameParam]));
 
-    var HttpPortParam: Word := 8080;
-    var HttpsPortParam: Word := 8443;
-    var ModeParam: TServerProtocolMode := pmDualHttpAndHttps;
-    var HttpActionParam: THttpActionOnDualMode := haServeNormally;
-    var KeepAliveParam: Boolean := True;
+    HttpPortParam := 8080;
+    HttpsPortParam := 8443;
+    ModeParam := pmDualHttpAndHttps;
+    HttpActionParam := haServeNormally;
+    KeepAliveParam := True;
 
     if FindCmdLineSwitch('nokeepalive', True) or FindCmdLineSwitch('disable-keepalive', True) then
     begin
@@ -301,26 +356,21 @@ begin
       Logger.Info('Keep-Alive explicitly enabled via command line');
     end;
 
-    var HttpPortStr: string;
-    if GetCmdLineOption('httpport', HttpPortStr) or GetCmdLineOption('port', HttpPortStr) or
-       FindCmdLineSwitch('httpport', HttpPortStr, True) then
+    if GetCmdLineOption('httpport', HttpPortStr) or GetCmdLineOption('port', HttpPortStr) then
     begin
-      var P := StrToIntDef(HttpPortStr, 0);
+      P := GStrToIntDef(HttpPortStr, 0);
       if (P > 0) and (P <= 65535) then
         HttpPortParam := P;
     end;
 
-    var HttpsPortStr: string;
-    if GetCmdLineOption('httpsport', HttpsPortStr) or GetCmdLineOption('tlsport', HttpsPortStr) or
-       FindCmdLineSwitch('httpsport', HttpsPortStr, True) then
+    if GetCmdLineOption('httpsport', HttpsPortStr) or GetCmdLineOption('tlsport', HttpsPortStr) then
     begin
-      var P := StrToIntDef(HttpsPortStr, 0);
+      P := GStrToIntDef(HttpsPortStr, 0);
       if (P > 0) and (P <= 65535) then
         HttpsPortParam := P;
     end;
 
-    var ModeStr: string;
-    if GetCmdLineOption('mode', ModeStr) or FindCmdLineSwitch('mode', ModeStr, True) then
+    if GetCmdLineOption('mode', ModeStr) then
     begin
       ModeStr := LowerCase(ModeStr);
       if ModeStr = 'http' then
@@ -340,23 +390,23 @@ begin
     Logger.Info('================================================================');
     case ModeParam of
       pmHttpOnly:
-        Logger.Info(Format('Operating Mode: HTTP-Only on port %d', [HttpPortParam]));
+        Logger.Info(GFormat('Operating Mode: HTTP-Only on port %d', [HttpPortParam]));
       pmHttpsOnly:
-        Logger.Info(Format('Operating Mode: HTTPS-Only on port %d (TLS + HTTP/3 + WebTransport)', [HttpsPortParam]));
+        Logger.Info(GFormat('Operating Mode: HTTPS-Only on port %d (TLS + HTTP/3 + WebTransport)', [HttpsPortParam]));
       pmDualHttpAndHttps:
       begin
-        var ActionStr := 'Serve independently';
+        ActionStr := 'Serve independently';
         if HttpActionParam = haRedirectToHttps then
-          ActionStr := Format('Redirect HTTP to HTTPS (port %d)', [HttpsPortParam]);
-        Logger.Info(Format('Operating Mode: Dual-Stack (HTTP:%d + HTTPS:%d) - %s',
+          ActionStr := GFormat('Redirect HTTP to HTTPS (port %d)', [HttpsPortParam]);
+        Logger.Info(GFormat('Operating Mode: Dual-Stack (HTTP:%d + HTTPS:%d) - %s',
           [HttpPortParam, HttpsPortParam, ActionStr]));
       end;
     end;
-    Logger.Info(Format('Active TLS Provider: %s', [TlsProviderToString(GetConfiguredTlsProvider(tpSchannel))]));
+    Logger.Info(GFormat('Active TLS Provider: %s', [TlsProviderToString(GetConfiguredTlsProvider(tpSchannel))]));
     Logger.Info('================================================================');
     Logger.Info('Starting server...');
 
-    var Server := TGHttpsServerIOCP.Create(HttpsPortParam, SubjectNameParam,
+    Server := TGHttpsServerIOCP.Create(HttpsPortParam, SubjectNameParam,
                                CertStoreName,
                                'Abcd1234Efgh5678Ijkl9012Mnop3456Qrst7890Uvwx1234Yz!',
                                2000,
@@ -375,7 +425,6 @@ begin
       Server.SetSSLShutdownOptions(True, 200);
       Server.EnableKeepAlive := KeepAliveParam;
       Server.EnableHttp3 := True;
-      var BindParam, HttpBindParam, HttpsBindParam, Http3BindParam: string;
       if GetCmdLineOption('bind', BindParam) then
         Server.BindAddress := BindParam;
       if GetCmdLineOption('httpbind', HttpBindParam) then
@@ -384,25 +433,23 @@ begin
         Server.HttpsBindAddress := HttpsBindParam;
       if GetCmdLineOption('http3bind', Http3BindParam) then
         Server.Http3BindAddress := Http3BindParam;
-      Logger.Info(Format('Bind addresses: all="%s" http="%s" https="%s" http3="%s"',
+      Logger.Info(GFormat('Bind addresses: all="%s" http="%s" https="%s" http3="%s"',
         [BindParam, HttpBindParam, HttpsBindParam, Http3BindParam]));
 
-      var IpTimeoutStr: string;
-      if FindCmdLineSwitch('iptimeout', IpTimeoutStr, True) then
+      if GetCmdLineOption('iptimeout', IpTimeoutStr) then
       begin
-        var TimeoutVal := StrToInt64Def(IpTimeoutStr, 60000);
+        TimeoutVal := GStrToInt64Def(IpTimeoutStr, 60000);
         if TimeoutVal > 0 then
           Server.IPTrackerInactiveTimeoutMs := TimeoutVal;
       end;
-      var mTLSParam: string;
-      if GetCmdLineOption('mtls', mTLSParam) or FindCmdLineSwitch('mtls', mTLSParam, True) then
+      if GetCmdLineOption('mtls', mTLSParam) then
       begin
-        if SameText(mTLSParam, 'required') or SameText(mTLSParam, 'RequireAndVerifyClientCert') then
+        if GSameTextASCII(mTLSParam, 'required') or GSameTextASCII(mTLSParam, 'RequireAndVerifyClientCert') then
         begin
           Server.mTLSMode := mtlsRequired;
           Logger.Info('mTLS mode set to: REQUIRED (RequireAndVerifyClientCert)');
         end
-        else if SameText(mTLSParam, 'optional') or SameText(mTLSParam, 'VerifyClientCertIfGiven') then
+        else if GSameTextASCII(mTLSParam, 'optional') or GSameTextASCII(mTLSParam, 'VerifyClientCertIfGiven') then
         begin
           Server.mTLSMode := mtlsOptional;
           Logger.Info('mTLS mode set to: OPTIONAL (VerifyClientCertIfGiven)');
@@ -414,30 +461,25 @@ begin
         end;
       end;
 
-      var SniParam: string;
-      if GetCmdLineOption('sni', SniParam) or FindCmdLineSwitch('sni', SniParam, True) then
+      if GetCmdLineOption('sni', SniParam) then
       begin
         Server.QuicRequiredServerName := SniParam;
         Logger.Info('QUIC required SNI set to: ' + SniParam);
       end;
 
-      var AlpnParam: string;
-      if GetCmdLineOption('alpn', AlpnParam) or FindCmdLineSwitch('alpn', AlpnParam, True) then
+      if GetCmdLineOption('alpn', AlpnParam) then
       begin
         Server.QuicAlpnProtocol := AlpnParam;
         Logger.Info('QUIC ALPN set to: ' + AlpnParam);
       end;
 
-      var RetryParam: string;
-      if GetCmdLineOption('retry', RetryParam) or FindCmdLineSwitch('retry', RetryParam, True) then
-        Server.QuicForceStatelessRetry := (RetryParam <> '0') and (not SameText(RetryParam, 'false'));
+      if GetCmdLineOption('retry', RetryParam) then
+        Server.QuicForceStatelessRetry := (RetryParam <> '0') and (not GSameTextASCII(RetryParam, 'false'));
 
-      var CaCertPath: string;
       if GetCmdLineOption('cacert', CaCertPath) or
-         GetCmdLineOption('capath', CaCertPath) or
-         FindCmdLineSwitch('cacert', CaCertPath, True) then
+         GetCmdLineOption('capath', CaCertPath) then
       begin
-        if TFile.Exists(CaCertPath) then
+        if GFileExists(CaCertPath) then
           Server.LoadCACertificate(CaCertPath)
         else
           Logger.Warn('[mTLS] Specified CA certificate file not found: ' + CaCertPath);
@@ -447,8 +489,8 @@ begin
         function(const CertInfo: TGClientCertInfo): Boolean
         begin
           Result := CertInfo.IsVerified and
-                    (not SameText(CertInfo.CommonName, 'RevokedOrNonWhitelistedClient')) and
-                    (not ContainsText(CertInfo.Subject, 'RevokedOrNonWhitelistedClient'));
+                    (not GSameTextASCII(CertInfo.CommonName, 'RevokedOrNonWhitelistedClient')) and
+                    (not GContainsTextASCII(CertInfo.Subject, 'RevokedOrNonWhitelistedClient'));
         end;
       Server.AllowedFileExtensions.Add('.txt');
       Server.AllowedFileExtensions.Add('.json');
@@ -457,18 +499,16 @@ begin
       Server.BlockedMimeTypes.Add('application/x-msdownload');
       Server.BlockedMimeTypes.Add('application/x-sh');
       Server.BlockedMimeTypes.Add('application/x-bat');
-      var WsOriginsParam: string;
-      if not (GetCmdLineOption('ws-origins', WsOriginsParam) or FindCmdLineSwitch('ws-origins', WsOriginsParam, True) or
-              GetCmdLineOption('allowed-origins', WsOriginsParam) or FindCmdLineSwitch('allowed-origins', WsOriginsParam, True)) then
+      if not (GetCmdLineOption('ws-origins', WsOriginsParam) or
+              GetCmdLineOption('allowed-origins', WsOriginsParam)) then
         WsOriginsParam := GetEnvironmentVariable('ALLOWED_ORIGINS');
       if WsOriginsParam <> '' then
         Server.AllowedWebSocketOrigins := WsOriginsParam
       else
         Server.AllowedWebSocketOrigins := 'https://trusted-app.local';
 
-      var WtOriginsParam: string;
-      if not (GetCmdLineOption('wt-origins', WtOriginsParam) or FindCmdLineSwitch('wt-origins', WtOriginsParam, True) or
-              GetCmdLineOption('allowed-origins', WtOriginsParam) or FindCmdLineSwitch('allowed-origins', WtOriginsParam, True)) then
+      if not (GetCmdLineOption('wt-origins', WtOriginsParam) or
+              GetCmdLineOption('allowed-origins', WtOriginsParam)) then
         WtOriginsParam := GetEnvironmentVariable('ALLOWED_ORIGINS');
       if WtOriginsParam <> '' then
         Server.AllowedWebTransportOrigins := WtOriginsParam
@@ -603,7 +643,7 @@ begin
             ProtoJson.AddPair('server', 'GHttpsIOCPSvrWebTransport');
             ProtoJson.AddPair('protocols_active', 'HTTP/1.1 + HTTPS TLS + WebSocket + HTTP/3 QUIC + WebTransport (RFC 9220)');
             ProtoJson.AddPair('webtransport_routes', TJSONArray.Create.Add('/webtransport').Add('/wt'));
-            ProtoJson.AddPair('alt_svc', Format('h3=":%d"; ma=86400', [HttpsPortParam]));
+            ProtoJson.AddPair('alt_svc', GFormat('h3=":%d"; ma=86400', [HttpsPortParam]));
             AResponse.AddJSONContent(ProtoJson.ToJSON);
           finally
             ProtoJson.Free;
@@ -620,7 +660,7 @@ begin
           JsonRequest, CustomClaims, JsonResponse: TJSONObject;
           Username, Password, Token: string;
         begin
-          if not StartsText('application/json', ARequest.Headers.ContentType) then
+          if not GStartsTextASCII('application/json', ARequest.Headers.ContentType) then
           begin
             AResponse.SetBadRequest('Invalid Content-Type. Expected application/json.');
             Exit;
@@ -676,7 +716,7 @@ begin
             except
               on E: Exception do
               begin
-                AResponse.SetBadRequest('Error processing request: ' + E.Message);
+                AResponse.SetBadRequest('Error processing request: ' + string(E.Message));
               end;
             end;
           finally
@@ -692,6 +732,8 @@ begin
                                    AServer: TGHttpsServerIOCP)
         var
           Msg: string;
+          ResponseStr: string;
+          Pair: TPair<string, string>;
         begin
           if ARequest.RequestInfo.QueryParameters.TryGetValue('msg', Msg) then
           begin
@@ -700,12 +742,12 @@ begin
           end
           else
           begin
-            var ResponseStr: String := '<html><body><h1>Echo Parameters</h1><ul>';
+            ResponseStr := '<html><body><h1>Echo Parameters</h1><ul>';
             ResponseStr := ResponseStr + '<li>Method: GET</li>';
 
-            for var Pair in ARequest.RequestInfo.QueryParameters do
+            for Pair in ARequest.RequestInfo.QueryParameters do
             begin
-               ResponseStr := ResponseStr + Format('<p><li>%s = %s</li></p>',
+               ResponseStr := ResponseStr + GFormat('<p><li>%s = %s</li></p>',
                              [Pair.Key, Pair.Value]);
             end;
             ResponseStr := ResponseStr + '</ul></body></html>';
@@ -719,9 +761,13 @@ begin
                                    const AResponse: TResponse;
                                    AServer: TGHttpsServerIOCP)
         var
+{$IFDEF FPC}
+          FpJsonData: TJSONData;
+{$ELSE}
           JsonValue: TJSONValue;
+{$ENDIF}
         begin
-          if not StartsText('application/json', ARequest.Headers.ContentType) then
+          if not GStartsTextASCII('application/json', ARequest.Headers.ContentType) then
           begin
             AResponse.SetBadRequest('Invalid Content-Type header. Expected ''application/json''.');
             Exit;
@@ -731,10 +777,30 @@ begin
             AResponse.SetBadRequest('Request body cannot be empty.');
             Exit;
           end;
+{$IFDEF FPC}
+          FpJsonData := nil;
+          try
+            try
+              FpJsonData := GetJSON(ARequest.BodyAsString);
+              if not Assigned(FpJsonData) then
+              begin
+                AResponse.SetBadRequest('The provided body is not valid JSON.');
+                Exit;
+              end;
+              AResponse.AddJSONContent(ARequest.BodyAsString);
+            except
+              on E: Exception do
+                AResponse.SetBadRequest('Error parsing JSON: ' + string(E.Message));
+            end;
+          finally
+            if Assigned(FpJsonData) then
+              FpJsonData.Free;
+          end;
+{$ELSE}
           JsonValue := nil;
           try
-            JsonValue := TJSONObject.ParseJSONValue(ARequest.BodyAsString);
             try
+              JsonValue := TJSONObject.ParseJSONValue(ARequest.BodyAsString);
               if not Assigned(JsonValue) then
               begin
                 AResponse.SetBadRequest('The provided body is not valid JSON.');
@@ -743,18 +809,15 @@ begin
               AResponse.AddJSONContent(ARequest.BodyAsString);
             except
               on E: EJSONParseException do
-              begin
-                AResponse.SetBadRequest('Error parsing JSON: ' + E.Message);
-              end;
+                AResponse.SetBadRequest('Error parsing JSON: ' + string(E.Message));
               on E: Exception do
-              begin
-                AResponse.SetInternalServerError('An unexpected error occurred: ' + E.Message);
-              end;
+                AResponse.SetBadRequest('Error parsing JSON: ' + string(E.Message));
             end;
           finally
             if Assigned(JsonValue) then
               JsonValue.Free;
           end;
+{$ENDIF}
         end, atJWTBearer);
 
       Server.RegisterEndpointProc('/upload', hmPOST,
@@ -769,19 +832,19 @@ begin
           FilePart: TBinaryBodyPart;
           OriginalFileName, Ext, UniqueFileName, DestFilePath, GuidStr: string;
           NewGuid: TGUID;
-          JsonRoot, JsonFileResult: TJSONObject;
+          JsonRoot, JsonFileResult, JsonField: TJSONObject;
           JsonFilesArray, JsonFieldsArray: TJSONArray;
           HasErrors: Boolean;
         begin
-          UploadDir := TPath.Combine(ExtractFilePath(ParamStr(0)), 'uploads');
+          UploadDir := GPathCombine(GExtractFilePath(GParamStr(0)), 'uploads');
           SavedFilesCount := 0;
           HasErrors := False;
           JsonRoot := TJSONObject.Create;
           JsonFilesArray := TJSONArray.Create;
           JsonFieldsArray := TJSONArray.Create;
           try
-            if not TDirectory.Exists(UploadDir) then
-               TDirectory.CreateDirectory(UploadDir);
+            if not GDirectoryExists(UploadDir) then
+               GForceDirectories(UploadDir);
             if ARequest.BodyPartCount > 0 then
             begin
               for i := 0 to ARequest.BodyPartCount - 1 do
@@ -792,14 +855,14 @@ begin
                   if (Part is TBinaryBodyPart) and (TBinaryBodyPart(Part).FileName <> '') then
                   begin
                     FilePart := TBinaryBodyPart(Part);
-                    OriginalFileName := TPath.GetFileName(FilePart.FileName);
-                    Ext := TPath.GetExtension(OriginalFileName);
+                    OriginalFileName := GExtractFileName(FilePart.FileName);
+                    Ext := GExtractFileExt(OriginalFileName);
                     if CreateGUID(NewGuid) = S_OK then
                       GuidStr := StringReplace(GUIDToString(NewGuid), '-', '', [rfReplaceAll])
                     else
-                      GuidStr := IntToStr(Random(MaxInt));
+                      GuidStr := GIntToStr(Random(MaxInt));
                     UniqueFileName := FormatDateTime('yyyymmddhhnnsszzz', Now) + '_' + GuidStr + Ext;
-                    DestFilePath := TPath.Combine(UploadDir, UniqueFileName);
+                    DestFilePath := GPathCombine(UploadDir, UniqueFileName);
                     JsonFileResult := TJSONObject.Create;
                     JsonFileResult.AddPair('original_name', OriginalFileName);
                     try
@@ -820,7 +883,7 @@ begin
                       on E: Exception do
                       begin
                         JsonFileResult.AddPair('status', 'exception');
-                        JsonFileResult.AddPair('error_message', E.Message);
+                        JsonFileResult.AddPair('error_message', string(E.Message));
                         HasErrors := True;
                       end;
                     end;
@@ -828,7 +891,7 @@ begin
                   end
                   else
                   begin
-                    var JsonField := TJSONObject.Create;
+                    JsonField := TJSONObject.Create;
                     JsonField.AddPair(Part.Name, Part.AsString);
                     JsonFieldsArray.Add(JsonField);
                   end;
@@ -838,13 +901,13 @@ begin
             if HasErrors then
             begin
               JsonRoot.AddPair('status', 'error');
-              JsonRoot.AddPair('message', Format('%d file(s) saved, but some errors occurred.', [SavedFilesCount]));
+              JsonRoot.AddPair('message', GFormat('%d file(s) saved, but some errors occurred.', [SavedFilesCount]));
               AResponse.SetInternalServerError();
             end
             else
             begin
               JsonRoot.AddPair('status', 'success');
-              JsonRoot.AddPair('message', Format('Successfully saved %d file(s).', [SavedFilesCount]));
+              JsonRoot.AddPair('message', GFormat('Successfully saved %d file(s).', [SavedFilesCount]));
             end;
             JsonRoot.AddPair('files_processed', JsonFilesArray);
             JsonRoot.AddPair('form_fields', JsonFieldsArray);
@@ -872,7 +935,7 @@ begin
           JsonRequest, CustomClaims, JsonResponse: TJSONObject;
           Username, Password, Token: string;
         begin
-          if not StartsText('application/json', ARequest.Headers.ContentType) then
+          if not GStartsTextASCII('application/json', ARequest.Headers.ContentType) then
           begin
             AResponse.SetBadRequest('Invalid Content-Type. Expected application/json.');
             Exit;
@@ -928,7 +991,7 @@ begin
             except
               on E: Exception do
               begin
-                AResponse.SetBadRequest('Error processing request: ' + E.Message);
+                AResponse.SetBadRequest('Error processing request: ' + string(E.Message));
               end;
             end;
           finally
@@ -968,6 +1031,7 @@ begin
                                    AServer: TGHttpsServerIOCP)
         var
           JObj: TJSONObject;
+          TraefikInfoStr: string;
         begin
           JObj := TJSONObject.Create;
           try
@@ -980,7 +1044,7 @@ begin
             JObj.AddPair('thumbprint_sha256', ARequest.ClientCertificate.ThumbprintSHA256);
             JObj.AddPair('san', ARequest.ClientCertificate.SAN);
             JObj.AddPair('raw_cert_base64', ARequest.ClientCertificate.RawCertBase64);
-            var TraefikInfoStr: string := '';
+            TraefikInfoStr := '';
             if ARequest.ClientCertificate.HasCertificate then
             begin
               TraefikInfoStr := 'Subject="CN=' + ARequest.ClientCertificate.CommonName + '";Issuer="CN=' + ARequest.ClientCertificate.Issuer + '";SerialNumber="' + ARequest.ClientCertificate.SerialNumber + '"';
@@ -1074,7 +1138,7 @@ begin
         begin
           DownloadSize := 65536;
           if ARequest.RequestInfo.QueryParameters.TryGetValue('size', SizeStr) then
-            DownloadSize := StrToIntDef(SizeStr, 65536);
+            DownloadSize := GStrToIntDef(SizeStr, 65536);
           if DownloadSize > 10 * 1024 * 1024 then
             DownloadSize := 10 * 1024 * 1024;
           SetLength(Data, DownloadSize);
@@ -1090,8 +1154,8 @@ begin
         FilePath: string;
         Data: TBytes;
       begin
-        FilePath := TPath.Combine(ExtractFilePath(ParamStr(0)), DOWNLOAD_DIR, DOWNLAD_FILE);
-        if TFile.Exists(FilePath) then
+        FilePath := GPathCombine(GExtractFilePath(GParamStr(0)), DOWNLOAD_DIR, DOWNLAD_FILE);
+        if GFileExists(FilePath) then
           AResponse.AddFileStreamContent('application/octet-stream', FilePath)
         else
         begin
@@ -1134,16 +1198,16 @@ begin
       Logger.Info('================================================================');
       if HttpsPortParam > 0 then
       begin
-        Logger.Info(Format('  [HTTPS TLS]    https://%s:%d/status', [SubjectNameParam, HttpsPortParam]));
-        Logger.Info(Format('  [WebSocket]    wss://%s:%d/chat', [SubjectNameParam, HttpsPortParam]));
-        Logger.Info(Format('  [HTTP/3 QUIC]  UDP Port %d (Alt-Svc h3 enabled)', [HttpsPortParam]));
-        Logger.Info(Format('  [WebTransport] https://%s:%d/webtransport', [SubjectNameParam, HttpsPortParam]));
-        Logger.Info(Format('  [WebTransport] https://%s:%d/wt', [SubjectNameParam, HttpsPortParam]));
+        Logger.Info(GFormat('  [HTTPS TLS]    https://%s:%d/status', [SubjectNameParam, HttpsPortParam]));
+        Logger.Info(GFormat('  [WebSocket]    wss://%s:%d/chat', [SubjectNameParam, HttpsPortParam]));
+        Logger.Info(GFormat('  [HTTP/3 QUIC]  UDP Port %d (Alt-Svc h3 enabled)', [HttpsPortParam]));
+        Logger.Info(GFormat('  [WebTransport] https://%s:%d/webtransport', [SubjectNameParam, HttpsPortParam]));
+        Logger.Info(GFormat('  [WebTransport] https://%s:%d/wt', [SubjectNameParam, HttpsPortParam]));
       end;
       if HttpPortParam > 0 then
       begin
-        Logger.Info(Format('  [HTTP Plain]   http://%s:%d/status', [SubjectNameParam, HttpPortParam]));
-        Logger.Info(Format('  [WebSocket]    ws://%s:%d/chat', [SubjectNameParam, HttpPortParam]));
+        Logger.Info(GFormat('  [HTTP Plain]   http://%s:%d/status', [SubjectNameParam, HttpPortParam]));
+        Logger.Info(GFormat('  [WebSocket]    ws://%s:%d/chat', [SubjectNameParam, HttpPortParam]));
       end;
       Logger.Info('----------------------------------------------------------------');
       Logger.Info('  CONTROL: Press [ENTER] in console window to gracefully stop the server.');
@@ -1175,8 +1239,8 @@ begin
   except
     on E: Exception do
     begin
-      Writeln('Error: ' + E.ClassName +  ': ' + E.Message);
-      Logger.Error('Error: ' + E.ClassName +  ': ' + E.Message);
+      Writeln('Error: ' + string(E.ClassName) +  ': ' + string(E.Message));
+      Logger.Error('Error: ' + string(E.ClassName) +  ': ' + string(E.Message));
     end;
   end;
 end.

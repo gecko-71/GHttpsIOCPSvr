@@ -305,6 +305,73 @@ Write-Ok "msquic.dll present in directory"
 
 $LsQpackDest = Join-Path $InstallDir 'ls-qpack.dll'
 if (-not (Test-Path $LsQpackDest)) {
+  $CandidateQpackDirs = @(
+    $ScriptDir,
+    (Join-Path $ScriptDir 'Win64\Debug'),
+    (Join-Path $ScriptDir 'Win64\Release'),
+    (Join-Path $ScriptDir '..\Win64\Debug'),
+    (Join-Path $ScriptDir '..\Win64\Release'),
+    (Join-Path $ScriptDir '..\bin'),
+    (Join-Path $ScriptDir '..\bin\LIB')
+  )
+  foreach ($candDir in $CandidateQpackDirs) {
+    $candQpack = Join-Path $candDir 'ls-qpack.dll'
+    if (Test-Path $candQpack) {
+      Copy-Item -Path $candQpack -Destination $LsQpackDest -Force
+      Write-Ok "Copied ls-qpack.dll from $candDir"
+      break
+    }
+  }
+}
+if (-not (Test-Path $LsQpackDest)) {
+  Write-Host ''
+  Write-Host "  [!] Missing library: ls-qpack.dll" -ForegroundColor Yellow
+  Write-Host "      Official source: https://github.com/litespeedtech/ls-qpack (LiteSpeed QPACK)" -ForegroundColor Cyan
+  Write-Host "      Target directory: $InstallDir" -ForegroundColor DarkGray
+  $dlQpackConfirm = Read-Host "  Do you want to download and build ls-qpack.dll from its official repository? (y/N)"
+  if ($dlQpackConfirm -match '^(y|yes)$') {
+    if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+      Stop-Install "CMake is required to build ls-qpack.dll from source, but 'cmake' was not found in PATH."
+    }
+    $lsQpackUrl = 'https://github.com/litespeedtech/ls-qpack/archive/refs/heads/master.zip'
+    $tmpQpackZip = Join-Path $env:TEMP 'lsqpack_download.zip'
+    $tmpQpackRoot = Join-Path $env:TEMP "lsqpack_build_$([System.Guid]::NewGuid().ToString('N'))"
+    try {
+      Write-Info "Downloading ls-qpack from $lsQpackUrl..."
+      [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12 -bor [System.Net.SecurityProtocolType]::Tls13
+      Invoke-WebRequest -Uri $lsQpackUrl -OutFile $tmpQpackZip -UseBasicParsing -Headers @{ 'User-Agent' = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+      Expand-Archive -Path $tmpQpackZip -DestinationPath $tmpQpackRoot -Force
+      $srcDir = Get-ChildItem -Path $tmpQpackRoot -Directory | Select-Object -First 1
+      if (-not $srcDir) {
+        Stop-Install "Failed to locate ls-qpack source directory inside downloaded archive."
+      }
+      $bldDir = Join-Path $tmpQpackRoot 'build'
+      & cmake -S $srcDir.FullName -B $bldDir '-DCMAKE_POLICY_VERSION_MINIMUM=3.5' '-DBUILD_SHARED_LIBS=ON' '-DLSQPACK_TESTS=OFF' '-DLSQPACK_BIN=OFF' '-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=ON'
+      if ($LASTEXITCODE -ne 0) {
+        Stop-Install "CMake configure failed for ls-qpack (exit code $LASTEXITCODE)."
+      }
+      & cmake --build $bldDir --config Release
+      if ($LASTEXITCODE -ne 0) {
+        Stop-Install "CMake build failed for ls-qpack (exit code $LASTEXITCODE)."
+      }
+      $builtDll = Get-ChildItem -Path $bldDir -Filter 'ls-qpack.dll' -Recurse | Select-Object -First 1
+      if ($builtDll) {
+        Copy-Item $builtDll.FullName $LsQpackDest -Force
+        Write-Ok "ls-qpack.dll successfully built and placed in $LsQpackDest"
+      } else {
+        Stop-Install "Failed to locate ls-qpack.dll after CMake build."
+      }
+    } catch {
+      Stop-Install "Download/build of ls-qpack.dll failed: $($_.Exception.Message)"
+    } finally {
+      if (Test-Path $tmpQpackZip) { Remove-Item $tmpQpackZip -Force -ErrorAction SilentlyContinue }
+      if (Test-Path $tmpQpackRoot) { Remove-Item $tmpQpackRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+  } else {
+    Stop-Install "Missing required library in server directory: ls-qpack.dll"
+  }
+}
+if (-not (Test-Path $LsQpackDest)) {
   Stop-Install "Missing required library in server directory: ls-qpack.dll"
 }
 Write-Ok "ls-qpack.dll present in directory"

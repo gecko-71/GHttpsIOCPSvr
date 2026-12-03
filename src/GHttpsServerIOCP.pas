@@ -23,9 +23,12 @@
 }
 unit GHttpsServerIOCP;
 
+{$I GPlatform.inc}
+
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows,
   Winapi.WinSock2,
   System.SysUtils,
@@ -62,6 +65,47 @@ uses
   GWebSocketBridge,
   GHttp3WebTransportBridge,
   GIocpWorkerEngine;
+{$ELSE}
+  SysUtils,
+  Classes,
+  Math,
+  SyncObjs,
+  Generics.Collections,
+  DateUtils,
+  System.NetEncoding,
+  StrUtils,
+  System.IOUtils,
+  System.JSON,
+  System.Hash,
+  GPlatformCompat,
+  GLogger,
+{$IFDEF LINUX_ENABLE_WS}
+  GWebSocket,
+  GWebSocketBridge,
+{$ENDIF}
+  GJWTManager,
+  GRequest,
+  GRequestBody,
+  GResponse,
+  OverlappedExPool,
+  WinApiAdditions,
+{$IFDEF LINUX_ENABLE_HTTP3}
+  Http3.Types,
+  Http3.Server,
+  Http3.Request,
+  Http3.Response,
+  WebTransport.Types,
+  WebTransport.Server,
+  WebTransport.Session,
+  MsQuic.Types,
+  GHttp3WebTransportBridge,
+{$ENDIF}
+  GHttpsServerTypes,
+  GOpenSslApi,
+  GLinuxTlsManager,
+  GLinuxWorkerEngine,
+  GIpSecurityAndCors;
+{$ENDIF}
 
 type
   TServerProtocolMode = GHttpsServerTypes.TServerProtocolMode;
@@ -69,7 +113,11 @@ type
   TAuthorizationType = GHttpsServerTypes.TAuthorizationType;
   TmTLSMode = GHttpsServerTypes.TmTLSMode;
   TTlsProvider = WinApiAdditions.TTlsProvider;
+{$IFDEF MSWINDOWS}
   TSchannelTlsManager = GSchannelTlsManager.TSchannelTlsManager;
+{$ELSE}
+  TSchannelTlsManager = GLinuxTlsManager.TSchannelTlsManager;
+{$ENDIF}
 
 const
   pmHttpOnly = GHttpsServerTypes.pmHttpOnly;
@@ -87,6 +135,7 @@ const
 
 type
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
   THttp3Request = GHttpsServerTypes.THttp3Request;
   THttp3Response = GHttpsServerTypes.THttp3Response;
 
@@ -95,6 +144,7 @@ type
   TWebTransportDatagramProc = GHttpsServerTypes.TWebTransportDatagramProc;
   TWebTransportClosedProc = GHttpsServerTypes.TWebTransportClosedProc;
   TWebTransportRouteItem = GHttpsServerTypes.TWebTransportRouteItem;
+{$IFEND}
   TIPClientInfo = GHttpsServerTypes.TIPClientInfo;
 
   TGHttpsServerIOCP = class;
@@ -108,6 +158,7 @@ type
                                               const AResponse: TResponse;
                                               AServer: TGHttpsServerIOCP);
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
   TWebSocketMessageProc = reference to procedure(AServer: TGHttpsServerIOCP;
                                              Session: TWebSocketSession;
                                              const MessageText: string;
@@ -122,6 +173,7 @@ type
   TWebSocketDisconnectProc = reference to procedure(AServer: TGHttpsServerIOCP;
                                                     Session: TWebSocketSession;
                                                     const Reason: string);
+{$IFEND}
 
   TEndpointItem = class
   private
@@ -156,14 +208,20 @@ type
     FFastEndpointCount: Integer;
     FCachedAltSvcValue: string;
     FCachedAltSvcPort: Word;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     FOnWebSocketMessage: TWebSocketMessageProc;
     FOnWebSocketConnect: TWebSocketConnectProc;
     FOnWebSocketDisconnect: TWebSocketDisconnectProc;
+{$IFEND}
     FTlsManager: TSchannelTlsManager;
     FIpSecurity: TIpSecurityTracker;
     FCorsPolicy: TCorsAndOriginPolicy;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     FWebSocketBridge: TWebSocketServerBridge;
+{$IFEND}
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
     FHttp3Bridge: THttp3WebTransportBridge;
+{$IFEND}
     FIocpEngine: TIocpWorkerEngine;
     function GetRunning: Boolean;
     function GetMaxRequestSize: Int64;
@@ -173,6 +231,7 @@ type
     function GetChunkSize: Integer;
     procedure SetChunkSize(const Value: Integer);
     function GetOverlappedPool: TOverlappedExPool;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
     function GetEnableHttp3: Boolean;
     procedure SetEnableHttp3(const Value: Boolean);
     function GetHttp3Server: THttp3Server;
@@ -190,7 +249,10 @@ type
     procedure SetQuicForceStatelessRetry(const Value: Boolean);
     function GetQuicAlpnProtocol: string;
     procedure SetQuicAlpnProtocol(const Value: string);
+{$IFEND}
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     function GetWebSocketManager: TWebSocketManager;
+{$IFEND}
     function GetActiveConnections: Int64;
     function GetEnableKeepAlive: Boolean;
     procedure SetEnableKeepAlive(const Value: Boolean);
@@ -246,8 +308,10 @@ type
     procedure SetAllowedWebSocketOrigins(const Value: string);
     function GetAllowedWebTransportOrigins: string;
     procedure SetAllowedWebTransportOrigins(const Value: string);
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     function GetSupportedWebSocketProtocols: TArray<string>;
     procedure SetSupportedWebSocketProtocols(const Value: TArray<string>);
+{$IFEND}
     function GetmTLSMode: TmTLSMode;
     procedure SetmTLSMode(const Value: TmTLSMode);
     function GetmTLSCAPath: string;
@@ -261,17 +325,27 @@ type
     procedure SetTlsKeyFile(const Value: string);
     function GetTlsKeyPassword: string;
     procedure SetTlsKeyPassword(const Value: string);
+{$IFDEF LINUX}
+    function GetUseIOUringBackend: Boolean;
+    procedure SetUseIOUringBackend(const Value: Boolean);
+    function GetAllowWeakKeyPerms: Boolean;
+    procedure SetAllowWeakKeyPerms(const Value: Boolean);
+{$ENDIF}
     function FindEndpoint(AMethod: THttpMethod; const APath: string): TEndpointItem;
     procedure ProcessHttpRequest(OverlappedEx: POverlappedEx);
   protected
+{$IFDEF MSWINDOWS}
     function DecryptReceivedData(var Context: TCtxtHandle; const EncryptedData: TBytes;
                              var PlainData: TBytes; out BytesConsumed: Integer): Boolean; overload;
     function DecryptReceivedData(var Context: TCtxtHandle; const EncryptedData: TBytes;
                              var PlainData: TBytes; out BytesConsumed: Integer; out AStatus: SECURITY_STATUS): Boolean; overload;
+{$ENDIF}
     procedure FreeSSLBuffer(var Buffer: Pointer; Size: Cardinal; const Context: string);
   public
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     procedure TriggerWebSocketWrite(Session: TWebSocketSession);
     procedure CleanupWebSocketSession(Session: TWebSocketSession; const Reason: string);
+{$IFEND}
     constructor Create(APort: Word = 443;
                        ASubjectName: String = '';
                        ACertificateStore: String = 'GHttpsIOCPSvr';
@@ -296,9 +370,11 @@ type
     procedure SetSSLShutdownTimeout(TimeoutMs: Cardinal);
     function Start: Boolean;
     procedure Stop;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     procedure BroadcastWebSocket(const AText: string);
     procedure BroadcastWebSocketBinary(const Data: TBytes);
     function GetWebSocketActiveCount: Integer;
+{$IFEND}
     procedure RegisterEndpoint(const APath: string; AMethod: THttpMethod;
                                AHandler: TEndpointEvent;
                                AAuthorizationType: TAuthorizationType = atNone);
@@ -306,12 +382,15 @@ type
                                       AMethod: THttpMethod;
                                       AHandler: TEndpointEventProc;
                                       AAuthorizationType: TAuthorizationType = atNone);
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     procedure RegisterWebSocketRoute(const APath: string); overload;
     procedure RegisterWebSocketRoute(const APath: string; AOnMessage: TWebSocketMessageProc); overload;
     procedure RegisterWebSocketRoute(const APath: string; AOnMessage: TWebSocketMessageProc; AAuthType: TAuthorizationType; const ASupportedProtocols: TArray<string> = nil); overload;
     procedure RegisterWebSocketRawRoute(const APath: string; AOnMessage: TWebSocketRawMessageProc; AAuthType: TAuthorizationType = atNone);
+{$IFEND}
     procedure RevokeJWTToken(const AToken: string);
     function IsJWTTokenRevoked(const AToken: string): Boolean;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
     procedure RegisterWebTransportRoute(const APath: string); overload;
     procedure RegisterWebTransportRoute(
       const APath: string;
@@ -320,20 +399,24 @@ type
       AOnDatagram: TWebTransportDatagramProc;
       AOnSessionClosed: TWebTransportClosedProc = nil
     ); overload;
+{$IFEND}
     function GetCertificateSha256Hash: TBytes;
     procedure PruneInactiveIPTrackers;
     function GetTrackedIPCount: Integer;
     function LoadCACertificate(const AFileName: string): Boolean;
     function AddTrustedCertificate(const AFileName: string): Boolean;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     property OnWebSocketMessage: TWebSocketMessageProc read FOnWebSocketMessage write FOnWebSocketMessage;
     property OnWebSocketConnect: TWebSocketConnectProc read FOnWebSocketConnect write FOnWebSocketConnect;
     property OnWebSocketDisconnect: TWebSocketDisconnectProc read FOnWebSocketDisconnect write FOnWebSocketDisconnect;
+{$IFEND}
     property Running: Boolean read GetRunning;
     property MaxRequestSize: Int64 read GetMaxRequestSize write SetMaxRequestSize;
     property MaxResponseSize: Int64 read GetMaxResponseSize write SetMaxResponseSize;
     property ChunkSize: Integer read GetChunkSize write SetChunkSize;
     property OverlappedPool: TOverlappedExPool read GetOverlappedPool;
     property JWTManager: TJWTManager read FJWTManager;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
     property EnableHttp3: Boolean read GetEnableHttp3 write SetEnableHttp3;
     property Http3Server: THttp3Server read GetHttp3Server;
     property Http3SettingMaxFieldSectionSize: UInt64 read GetHttp3SettingMaxFieldSectionSize write SetHttp3SettingMaxFieldSectionSize;
@@ -343,7 +426,10 @@ type
     property QuicRequiredServerName: string read GetQuicRequiredServerName write SetQuicRequiredServerName;
     property QuicForceStatelessRetry: Boolean read GetQuicForceStatelessRetry write SetQuicForceStatelessRetry;
     property QuicAlpnProtocol: string read GetQuicAlpnProtocol write SetQuicAlpnProtocol;
+{$IFEND}
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     property WebSocketManager: TWebSocketManager read GetWebSocketManager;
+{$IFEND}
     property ActiveConnections: Int64 read GetActiveConnections;
     property EnableKeepAlive: Boolean read GetEnableKeepAlive write SetEnableKeepAlive;
     property KeepAliveTimeoutMs: Cardinal read GetKeepAliveTimeoutMs write SetKeepAliveTimeoutMs;
@@ -374,7 +460,9 @@ type
     property BlockedMimeTypes: TStringList read GetBlockedMimeTypes;
     property AllowedWebSocketOrigins: string read GetAllowedWebSocketOrigins write SetAllowedWebSocketOrigins;
     property AllowedWebTransportOrigins: string read GetAllowedWebTransportOrigins write SetAllowedWebTransportOrigins;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     property SupportedWebSocketProtocols: TArray<string> read GetSupportedWebSocketProtocols write SetSupportedWebSocketProtocols;
+{$IFEND}
     property mTLSMode: TmTLSMode read GetmTLSMode write SetmTLSMode;
     property mTLSCAPath: string read GetmTLSCAPath;
     property OnValidateClientCertificate: TClientCertValidateEvent read GetOnValidateClientCertificate write SetOnValidateClientCertificate;
@@ -382,6 +470,10 @@ type
     property TlsCertFile: string read GetTlsCertFile write SetTlsCertFile;
     property TlsKeyFile: string read GetTlsKeyFile write SetTlsKeyFile;
     property TlsKeyPassword: string read GetTlsKeyPassword write SetTlsKeyPassword;
+{$IFDEF LINUX}
+    property UseIOUringBackend: Boolean read GetUseIOUringBackend write SetUseIOUringBackend;
+    property AllowWeakKeyPerms: Boolean read GetAllowWeakKeyPerms write SetAllowWeakKeyPerms;
+{$ENDIF}
   end;
 
 function GetPrimaryIPv4Address: string;
@@ -538,6 +630,7 @@ begin
 
   CompPortPtr := FIocpEngine.CompletionPortPtr;
   ActiveConnPtr := FIocpEngine.ActiveConnectionsPtr;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
   FWebSocketBridge := TWebSocketServerBridge.Create(
     FLock,
     FTlsManager,
@@ -564,11 +657,19 @@ begin
     begin
       FIocpEngine.CleanupConnectionWithReason(OverlappedEx, Reason);
     end;
+{$IFDEF MSWINDOWS}
   FWebSocketBridge.OnIssueWSARecv :=
     function(OverlappedEx: POverlappedEx): Boolean
     begin
       Result := FIocpEngine.IssueWSARecv(OverlappedEx);
     end;
+{$ELSE}
+  FWebSocketBridge.OnLinuxSend :=
+    function(OverlappedEx: POverlappedEx; AData: Pointer; ALen: Integer): Boolean
+    begin
+      Result := FIocpEngine.SendOverlappedRawData(OverlappedEx, AData, ALen);
+    end;
+{$ENDIF}
   FWebSocketBridge.OnTrackIPDisconnect :=
     procedure(const AIP: string)
     begin
@@ -576,11 +677,13 @@ begin
     end;
 
   FIocpEngine.WebSocketBridge := FWebSocketBridge;
+{$IFEND}
   FIocpEngine.OnProcessHttpRequest :=
     procedure(OverlappedEx: POverlappedEx)
     begin
       ProcessHttpRequest(OverlappedEx);
     end;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
   FIocpEngine.OnWebSocketRouteMessage :=
     procedure(const HandlerIntf: IInterface; Session: TWebSocketSession; const MsgStr: string; Opcode: TWebSocketOpcode)
     var
@@ -615,6 +718,7 @@ begin
         FOnWebSocketMessage(Self, Session, MsgStr, Opcode);
       end;
     end;
+{$IFEND}
 
   RunningPtr := FIocpEngine.RunningPtr;
   RejectPtr := FIocpEngine.RejectNewConnectionsPtr;
@@ -623,6 +727,7 @@ begin
   MaxHdrPtr := FIocpEngine.MaxRequestHederSizePtr;
   MaxReqPtr := FIocpEngine.MaxRequestSizePtr;
   MtlsModePtr := FTlsManager.mTLSModePtr;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
   FHttp3Bridge := THttp3WebTransportBridge.Create(
     FLock,
     FIpSecurity,
@@ -677,6 +782,7 @@ begin
           Ep.HandlerProc(Self, ARequest, AResponse, Self);
       end;
     end;
+{$IFEND}
 
   Logger.Info(Format('Creating OverlappedEx pool. Max connections: %d', [AMaxConnections]));
   case FIocpEngine.ProtocolMode of
@@ -703,8 +809,12 @@ begin
 
   Stop;
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
   FreeAndNil(FWebSocketBridge);
+{$IFEND}
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
   FreeAndNil(FHttp3Bridge);
+{$IFEND}
 
   if Assigned(FLock) then
   begin
@@ -765,16 +875,14 @@ begin
   FLock.Enter;
   try
     if not FEndpoints.TryGetValue(Key, Result) then
-    begin
-      if (AMethod = hmGET) and (APath = '/') then
-        FEndpoints.TryGetValue(GetEndpointKey(hmGET, '/'), Result);
-    end;
+      FEndpoints.TryGetValue(GetEndpointKey(AMethod, '/*'), Result);
   finally
     FLock.Leave;
   end;
 end;
 
 function TGHttpsServerIOCP.Start: Boolean;
+{$IFDEF MSWINDOWS}
 const
   CERT_SHA1_HASH_PROP_ID = 3;
 var
@@ -1014,8 +1122,114 @@ begin
 
   Result := True;
 end;
+{$ELSE}
+{$IFDEF LINUX_ENABLE_HTTP3}
+var
+  Http3DllErr: string;
+  H3Svr: THttp3Server;
+{$ENDIF}
+begin
+  Result := False;
+  if FIocpEngine.Running then
+    Exit;
+{$IFDEF LINUX_ENABLE_HTTP3}
+  if FHttp3Bridge.EnableHttp3 and (FIocpEngine.ProtocolMode <> pmHttpOnly) then
+  begin
+    if not IsMsQuicDllAvailable(Http3DllErr, FTlsManager.TlsProvider) then
+    begin
+      Logger.Critical('CRITICAL ERROR: Failed to load required HTTP/3 libraries: ' + Http3DllErr);
+      Exit;
+    end;
+  end;
+{$ENDIF}
+  if FIocpEngine.ProtocolMode in [pmHttpsOnly, pmDualHttpAndHttps] then
+  begin
+    if not EnsureOpenSslLoaded then
+    begin
+      Logger.Error('[TLS] Failed to load OpenSSL 3 libraries: %s', [GetOpenSslLoadError]);
+      Exit;
+    end;
+    Logger.Info('[TLS] Active provider: tpOpenSSL (%s)', [GetOpenSslVersionText]);
+    if not FTlsManager.LoadServerCertificate then
+      Exit;
+    if not FTlsManager.InitializeSSLCredentials then
+    begin
+      Logger.Error('[TLS] Failed to initialize OpenSSL server credentials.');
+      Exit;
+    end;
+  end;
+  Logger.Info('[START] Starting Linux PortableIO worker engine...');
+  Result := FIocpEngine.StartLinux;
+  if not Result then
+    Exit;
+{$IFDEF LINUX_ENABLE_HTTP3}
+  if FHttp3Bridge.EnableHttp3 and (FIocpEngine.ProtocolMode <> pmHttpOnly) then
+  begin
+    try
+      H3Svr := THttp3Server.Create('', FTlsManager.CertificateStore, FTlsManager.SubjectName, nil);
+      FHttp3Bridge.Http3Server := H3Svr;
+      H3Svr.EnableWebTransport;
+      H3Svr.WebTransport.AllowedOrigins := FCorsPolicy.AllowedWebTransportOrigins;
+      H3Svr.OnHttpRequest := FHttp3Bridge.HandleHttp3Request;
+      H3Svr.WebTransport.OnSessionRequest := FHttp3Bridge.WebTransportSessionRequest;
+      H3Svr.WebTransport.OnSessionReady := FHttp3Bridge.WebTransportSessionReady;
+      H3Svr.WebTransport.OnSessionClosed := FHttp3Bridge.WebTransportSessionClosed;
+      H3Svr.WebTransport.OnStreamData := FHttp3Bridge.WebTransportStreamData;
+      H3Svr.WebTransport.OnDatagram := FHttp3Bridge.WebTransportDatagram;
+      H3Svr.WebTransport.OnDatagramPtr := FHttp3Bridge.WebTransportDatagramPtr;
+      H3Svr.SettingMaxFieldSectionSize := FHttp3Bridge.Http3SettingMaxFieldSectionSize;
+      H3Svr.SettingQpackMaxTableCapacity := FHttp3Bridge.Http3SettingQpackMaxTableCapacity;
+      H3Svr.SettingQpackBlockedStreams := FHttp3Bridge.Http3SettingQpackBlockedStreams;
+      H3Svr.EnableDemoEndpoints := FHttp3Bridge.Http3EnableDemoEndpoints;
+      H3Svr.MaxRequestBodySize := UInt64(FIocpEngine.MaxRequestSize);
+      if Assigned(H3Svr.QuicServer) then
+      begin
+        H3Svr.QuicServer.ForceStatelessRetry := FHttp3Bridge.QuicForceStatelessRetry;
+        H3Svr.QuicServer.RequiredServerName := FHttp3Bridge.QuicRequiredServerName;
+        H3Svr.QuicServer.BindAddress := FIocpEngine.EffectiveHttp3BindAddress;
+        if FHttp3Bridge.QuicAlpnProtocol <> '' then
+          H3Svr.QuicServer.AlpnProtocol := AnsiString(FHttp3Bridge.QuicAlpnProtocol);
+        H3Svr.QuicServer.TlsProvider := FTlsManager.TlsProvider;
+        H3Svr.QuicServer.TlsCertFile := FTlsManager.TlsCertFile;
+        H3Svr.QuicServer.TlsKeyFile := FTlsManager.TlsKeyFile;
+        H3Svr.QuicServer.mTLSRequired := (FTlsManager.mTLSMode = mtlsRequired);
+        H3Svr.QuicServer.mTLSOptional := (FTlsManager.mTLSMode = mtlsOptional);
+{$IFDEF LINUX}
+        H3Svr.QuicServer.CACertFile := FTlsManager.mTLSCAPath;
+{$ENDIF}
+        H3Svr.QuicServer.OnValidateClientCertificate := FTlsManager.OnValidateClientCertificate;
+{$IFDEF LINUX}
+        H3Svr.QuicServer.OnBeforeAcceptConnection := FHttp3Bridge.HandleQuicBeforeAcceptConnection;
+        H3Svr.QuicServer.OnAfterCloseConnection := FHttp3Bridge.HandleQuicAfterCloseConnection;
+        H3Svr.QuicServer.OnHandshakeFailed := FHttp3Bridge.HandleQuicHandshakeFailed;
+{$ENDIF}
+      end;
+      H3Svr.Start(FIocpEngine.HttpsPort);
+      Logger.Info(Format('HTTP/3 & WebTransport (UDP) server listening on %s:%d', [IfThen(FIocpEngine.EffectiveHttp3BindAddress = '', '0.0.0.0', FIocpEngine.EffectiveHttp3BindAddress), FIocpEngine.HttpsPort]));
+    except
+      on E: Exception do
+      begin
+        Logger.Error(Format('CRITICAL ERROR: Failed to start HTTP/3 (UDP) server on port %d! Error: %s', [FIocpEngine.HttpsPort, E.Message]));
+        if Assigned(FHttp3Bridge.Http3Server) then
+        begin
+          try
+            FHttp3Bridge.Http3Server.Free;
+          except
+          end;
+          FHttp3Bridge.Http3Server := nil;
+        end;
+        Stop;
+        Result := False;
+        Exit;
+      end;
+    end;
+  end;
+{$ENDIF}
+end;
+{$ENDIF}
 
 procedure TGHttpsServerIOCP.Stop;
+{$IFDEF MSWINDOWS}
 var
   i: Integer;
   ThreadHandle: THandle;
@@ -1160,6 +1374,56 @@ begin
   WSACleanup;
   Logger.Info('[STOP-15] Server shut down cleanly.');
 end;
+{$ELSE}
+{$IFDEF LINUX_ENABLE_WS}
+var
+  SessionList: TList<TWebSocketSession>;
+  WS_Session: TWebSocketSession;
+{$ENDIF}
+begin
+  if not FIocpEngine.Running then
+    Exit;
+  Logger.Info('[STOP-1] Stopping the server (Linux)...');
+{$IFDEF LINUX_ENABLE_WS}
+  if Assigned(FWebSocketBridge) and Assigned(FWebSocketBridge.WebSocketManager) then
+  begin
+    SessionList := FWebSocketBridge.WebSocketManager.AcquireSessionList;
+    try
+      for WS_Session in SessionList do
+      begin
+        if Assigned(WS_Session) and (WS_Session.InCleanup = 0) then
+        begin
+          WS_Session.QueueSendFrame(wsOpClose, [$03, $E9]);
+          FWebSocketBridge.TriggerWebSocketWrite(WS_Session);
+        end;
+      end;
+      Sleep(50);
+    finally
+      for WS_Session in SessionList do
+        WS_Session.Release;
+      SessionList.Free;
+    end;
+  end;
+{$ENDIF}
+{$IFDEF LINUX_ENABLE_HTTP3}
+  if Assigned(FHttp3Bridge) and (FHttp3Bridge.Http3Server <> nil) then
+  begin
+    try
+      Logger.Info('[STOP-2] Stopping HTTP/3 server...');
+      FHttp3Bridge.Http3Server.Free;
+      FHttp3Bridge.Http3Server := nil;
+      Logger.Info('[STOP-3] HTTP/3 server stopped cleanly.');
+    except
+      on E: Exception do
+        Logger.Error('[STOP-ERR-H3] Error stopping HTTP/3 server: ' + E.Message);
+    end;
+  end;
+{$ENDIF}
+  FIocpEngine.StopLinux;
+  FTlsManager.CleanupHandles;
+  Logger.Info('[STOP-15] Server shut down cleanly.');
+end;
+{$ENDIF}
 
 procedure TGHttpsServerIOCP.ProcessHttpRequest(OverlappedEx: POverlappedEx);
 var
@@ -1232,6 +1496,7 @@ begin
       end;
     end;
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
     if FHttp3Bridge.EnableHttp3 and OverlappedEx^.IsTLS and (FIocpEngine.HttpsPort > 0) and (FIocpEngine.ProtocolMode in [pmHttpsOnly, pmDualHttpAndHttps]) then
     begin
       if FCachedAltSvcPort <> FIocpEngine.HttpsPort then
@@ -1249,6 +1514,7 @@ begin
       end;
       Response.SetAltSvcLine(FCachedAltSvcValue);
     end;
+{$IFEND}
 
     if (not OverlappedEx^.IsTLS) and (FIocpEngine.HttpAction = haRedirectToHttps) and (FIocpEngine.HttpsPort > 0) then
     begin
@@ -1278,11 +1544,14 @@ begin
     end;
 
     IsWebSocketRoute := False;
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
     if Request.Headers.HasUpgradeHeader and (FWebSocketBridge.HasWebSocketRoutes <> 0) and (Request.RequestInfo.Method = hmGET) then
       IsWebSocketRoute := FWebSocketBridge.HasRoute(Request.RequestInfo.Path.ToLower);
+{$IFEND}
 
     if IsWebSocketRoute then
     begin
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
       RouteAuth := atNone;
       FWebSocketBridge.TryGetRouteAuth(Request.RequestInfo.Path.ToLower, RouteAuth);
 
@@ -1373,6 +1642,7 @@ begin
 
       FIocpEngine.ContinueSendingResponse(OverlappedEx);
       Exit;
+{$IFEND}
     end;
 
     if Request.HasSecurityViolation then
@@ -1423,11 +1693,8 @@ begin
           EndpointKey := GetEndpointKey(Request.RequestInfo.Method, Request.RequestInfo.Path);
           if not FEndpoints.TryGetValue(EndpointKey, Endpoint) then
           begin
-            if (Request.RequestInfo.Method = hmGET) and (Request.RequestInfo.Path = '/') then
-            begin
-              RootKey := GetEndpointKey(hmGET, '/');
-              FEndpoints.TryGetValue(RootKey, Endpoint);
-            end;
+            RootKey := GetEndpointKey(Request.RequestInfo.Method, '/*');
+            FEndpoints.TryGetValue(RootKey, Endpoint);
           end;
         end;
       end;
@@ -1477,11 +1744,15 @@ begin
       end
       else
       begin
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
         if (FWebSocketBridge.HasWebSocketRoutes <> 0) and (Request.RequestInfo.Method = hmGET) and
            FWebSocketBridge.HasRoute(Request.RequestInfo.Path.ToLower) then
           Response.SetBadRequest('WebSocket Upgrade Header Required')
         else
           Response.SetNotFound('The requested resource could not be found..');
+{$ELSE}
+        Response.SetNotFound('The requested resource could not be found..');
+{$IFEND}
       end;
     end;
     if Request.RequestInfo.Method = hmHEAD then
@@ -1523,6 +1794,7 @@ begin
   end;
 end;
 
+{$IFDEF MSWINDOWS}
 function TGHttpsServerIOCP.DecryptReceivedData(var Context: TCtxtHandle; const EncryptedData: TBytes;
   var PlainData: TBytes; out BytesConsumed: Integer): Boolean;
 begin
@@ -1534,6 +1806,7 @@ function TGHttpsServerIOCP.DecryptReceivedData(var Context: TCtxtHandle; const E
 begin
   Result := FTlsManager.DecryptReceivedData(Context, EncryptedData, PlainData, BytesConsumed, AStatus);
 end;
+{$ENDIF}
 
 procedure TGHttpsServerIOCP.FreeSSLBuffer(var Buffer: Pointer; Size: Cardinal; const Context: string);
 begin
@@ -1585,6 +1858,7 @@ begin
   Result := FIpSecurity.GetTrackedIPCount;
 end;
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
 procedure TGHttpsServerIOCP.TriggerWebSocketWrite(Session: TWebSocketSession);
 begin
   FWebSocketBridge.TriggerWebSocketWrite(Session);
@@ -1609,6 +1883,7 @@ function TGHttpsServerIOCP.GetWebSocketActiveCount: Integer;
 begin
   Result := FWebSocketBridge.GetWebSocketActiveCount;
 end;
+{$IFEND}
 
 procedure TGHttpsServerIOCP.RegisterEndpoint(const APath: string; AMethod: THttpMethod;
   AHandler: TEndpointEvent; AAuthorizationType: TAuthorizationType);
@@ -1666,6 +1941,7 @@ begin
   end;
 end;
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
 procedure TGHttpsServerIOCP.RegisterWebSocketRoute(const APath: string);
 begin
   RegisterWebSocketRoute(APath, nil);
@@ -1687,6 +1963,7 @@ procedure TGHttpsServerIOCP.RegisterWebSocketRawRoute(const APath: string; AOnMe
 begin
   FWebSocketBridge.RegisterRawRoute(APath, PInterface(@AOnMessage)^, AAuthType);
 end;
+{$IFEND}
 
 procedure TGHttpsServerIOCP.RevokeJWTToken(const AToken: string);
 begin
@@ -1702,6 +1979,7 @@ begin
     Result := False;
 end;
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
 procedure TGHttpsServerIOCP.RegisterWebTransportRoute(const APath: string);
 begin
   FHttp3Bridge.RegisterWebTransportRoute(APath);
@@ -1712,6 +1990,7 @@ procedure TGHttpsServerIOCP.RegisterWebTransportRoute(const APath: string; AOnSe
 begin
   FHttp3Bridge.RegisterWebTransportRoute(APath, AOnSessionReady, AOnStreamData, AOnDatagram, AOnSessionClosed);
 end;
+{$IFEND}
 
 function TGHttpsServerIOCP.GetRunning: Boolean;
 begin
@@ -1753,6 +2032,7 @@ begin
   Result := FIocpEngine.OverlappedPool;
 end;
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
 function TGHttpsServerIOCP.GetEnableHttp3: Boolean;
 begin
   Result := FHttp3Bridge.EnableHttp3;
@@ -1837,11 +2117,14 @@ procedure TGHttpsServerIOCP.SetQuicAlpnProtocol(const Value: string);
 begin
   FHttp3Bridge.QuicAlpnProtocol := Value;
 end;
+{$IFEND}
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
 function TGHttpsServerIOCP.GetWebSocketManager: TWebSocketManager;
 begin
   Result := FWebSocketBridge.WebSocketManager;
 end;
+{$IFEND}
 
 function TGHttpsServerIOCP.GetActiveConnections: Int64;
 begin
@@ -2118,6 +2401,7 @@ begin
   FCorsPolicy.AllowedWebTransportOrigins := Value;
 end;
 
+{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
 function TGHttpsServerIOCP.GetSupportedWebSocketProtocols: TArray<string>;
 begin
   Result := FWebSocketBridge.SupportedWebSocketProtocols;
@@ -2127,6 +2411,7 @@ procedure TGHttpsServerIOCP.SetSupportedWebSocketProtocols(const Value: TArray<s
 begin
   FWebSocketBridge.SupportedWebSocketProtocols := Value;
 end;
+{$IFEND}
 
 function TGHttpsServerIOCP.GetmTLSMode: TmTLSMode;
 begin
@@ -2193,7 +2478,33 @@ begin
   FTlsManager.TlsKeyPassword := Value;
 end;
 
+{$IFDEF LINUX}
+function TGHttpsServerIOCP.GetUseIOUringBackend: Boolean;
+begin
+  Result := FIocpEngine.UseIOUringBackend;
+end;
+
+procedure TGHttpsServerIOCP.SetUseIOUringBackend(const Value: Boolean);
+begin
+  FIocpEngine.UseIOUringBackend := Value;
+end;
+
+function TGHttpsServerIOCP.GetAllowWeakKeyPerms: Boolean;
+begin
+  Result := FTlsManager.AllowWeakKeyPerms;
+end;
+
+procedure TGHttpsServerIOCP.SetAllowWeakKeyPerms(const Value: Boolean);
+begin
+  FTlsManager.AllowWeakKeyPerms := Value;
+end;
+{$ENDIF}
+
 initialization
+{$IFDEF FPC}
+  InOutRes := 0;
+{$ELSE}
   SetInOutRes(0);
+{$ENDIF}
 
 end.

@@ -24,14 +24,16 @@
 
 unit Http3.Frames;
 
-{$IFDEF FPC}
-  {$MODE DELPHI}
-{$ENDIF}
+{$I GPlatform.inc}
 
 interface
 
 uses
+{$IFDEF MSWINDOWS}
   System.SysUtils;
+{$ELSE}
+  SysUtils;
+{$ENDIF}
 
 type
   THttp3Frame = record
@@ -101,7 +103,7 @@ end;
 
 class function TQuicVarInt.Encode(Value: UInt64): TBytes;
 begin
-
+  Result := nil;
   if Value <= $3F then
   begin
     SetLength(Result, 1);

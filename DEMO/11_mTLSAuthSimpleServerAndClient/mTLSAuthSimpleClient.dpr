@@ -24,16 +24,38 @@
 
 program mTLSAuthSimpleClient;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
 {$APPTYPE CONSOLE}
+{$ENDIF}
 
 uses
+  {$IFDEF FPC}
+  {$IFNDEF FPC_HEAPTRC}
+    cmem,
+  {$ENDIF}
+    cthreads,
+    cwstring,
+  {$ENDIF}
+  {$IFDEF FPC}
+  SysUtils,
+  GPlatformCompat,
+  Classes,
+  {$ELSE}
   System.SysUtils,
+  GPlatformCompat,
   System.Classes,
+  {$ENDIF}
   System.IOUtils,
+  {$IFDEF MSWINDOWS}
   Winapi.Windows,
   Winapi.WinHTTP,
+  {$ENDIF}
   WinApiAdditions in '..\..\src\WinApiAdditions.pas',
-  MtlsClientUtils in '..\10_mTLSAuthServerAndClient\MtlsClientUtils.pas';
+  MtlsClientUtils in '../10_mTLSAuthServerAndClient/MtlsClientUtils.pas';
 
 var
   ServerHost: string = '';
@@ -54,7 +76,7 @@ begin
     Writeln('TLS Provider:  ', TlsProviderToString(GetConfiguredTlsProvider(tpSchannel)));
     Writeln('------------------------------------------------------------');
 
-    if not FileExists(PfxPath) then
+    if not GFileExists(PfxPath) then
     begin
       Writeln('[ERROR] Client certificate file not found: ', PfxPath);
       Writeln('Run setup_simple_mtls_certs.ps1 to generate keys.');
@@ -83,7 +105,7 @@ begin
   except
     on E: Exception do
     begin
-      Writeln('[ERROR] Exception: ', E.Message);
+      Writeln('[ERROR] Exception: ', string(E.Message));
       ExitCode := 1;
     end;
   end;
