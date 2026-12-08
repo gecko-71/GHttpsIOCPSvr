@@ -166,7 +166,7 @@ begin
     Exit;
   try
     try
-      FStream := TFileStream.Create(AFilePath, fmOpenRead or fmShareDenyNone);
+      FStream := TFileStream.Create({$IFDEF FPC}AnsiString(UTF8Encode(AFilePath)){$ELSE}AFilePath{$ENDIF}, fmOpenRead or fmShareDenyNone);
     except
       Exit(False);
     end;
@@ -356,7 +356,7 @@ begin
 
   try
     try
-      FStream := TFileStream.Create(AFilePath, fmOpenRead or fmShareDenyNone);
+      FStream := TFileStream.Create({$IFDEF FPC}AnsiString(UTF8Encode(AFilePath)){$ELSE}AFilePath{$ENDIF}, fmOpenRead or fmShareDenyNone);
     except
       on E: Exception do
       begin

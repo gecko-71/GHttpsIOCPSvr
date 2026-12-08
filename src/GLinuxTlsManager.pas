@@ -41,7 +41,8 @@ uses
   WinApiAdditions,
   GRequest,
   GResponse,
-  GHttpsServerTypes;
+  GHttpsServerTypes,
+  GSec.Types;
 
 type
   TSchannelTlsManager = class
@@ -65,6 +66,7 @@ type
     FKeyPasswordAnsi: AnsiString;
     FStripedLocks: array[0..63] of TCriticalSection;
     FCertSha256Hash: TBytes;
+    FSecurityOptions: TServerSecurityOptions;
     function AcquireLockFor(const OverlappedEx: TOverlappedEx): TCriticalSection;
     function DrainWBioIntoArray(AWBio: PBIO; OutBuf: PByte; MaxCap: Integer; out BytesRead: Integer): Boolean;
     procedure ReleaseContextUnlocked(var OverlappedEx: TOverlappedEx);
@@ -101,6 +103,7 @@ type
     property TlsCertFile: string read FTlsCertFile write FTlsCertFile;
     property TlsKeyFile: string read FTlsKeyFile write FTlsKeyFile;
     property TlsKeyPassword: string read FTlsKeyPassword write FTlsKeyPassword;
+    property SecurityOptions: TServerSecurityOptions read FSecurityOptions write FSecurityOptions;
     property AllowWeakKeyPerms: Boolean read FAllowWeakKeyPerms write FAllowWeakKeyPerms;
     property EnableGracefulSSLShutdownFlag: Boolean read FEnableGracefulSSLShutdown write FEnableGracefulSSLShutdown;
     property SSLShutdownTimeout: Cardinal read FSSLShutdownTimeout write FSSLShutdownTimeout;
@@ -195,9 +198,10 @@ begin
   FSubjectName := ASubjectName;
   FCertificateStore := ACertificateStore;
   FTlsProvider := tpOpenSSL;
-  FTlsCertFile := '';
-  FTlsKeyFile := '';
+  FTlsCertFile := GetConfiguredTlsCertFile;
+  FTlsKeyFile := GetConfiguredTlsKeyFile;
   FTlsKeyPassword := '';
+  FSecurityOptions := DefaultServerSecurityOptions(spCompat);
   FAllowWeakKeyPerms := False;
   FEnableGracefulSSLShutdown := True;
   FSSLShutdownTimeout := 200;
@@ -485,6 +489,9 @@ var
   VerifyFlags: Integer;
   OptionsMask: UInt64;
   PermDiag: string;
+  SecCfg: TGSecTlsServerConfig;
+  FbUsed: Boolean;
+  SecStatus, SecErr: string;
 begin
   Result := False;
   CleanupHandles;
@@ -584,6 +591,28 @@ begin
     Exit;
   end;
 
+  FillChar(SecCfg, SizeOf(SecCfg), 0);
+  SecCfg.Profile := FSecurityOptions.SecurityProfile;
+  SecCfg.EnablePqcHybrid := FSecurityOptions.EnablePqcHybridKeyExchange;
+  SecCfg.SecondaryCertFile := FSecurityOptions.SecondaryCertFile;
+  SecCfg.SecondaryKeyFile := FSecurityOptions.SecondaryKeyFile;
+  SecCfg.TertiaryCertFile := FSecurityOptions.TertiaryCertFile;
+  SecCfg.TertiaryKeyFile := FSecurityOptions.TertiaryKeyFile;
+  SecCfg.CustomGroupsList := FSecurityOptions.CustomGroupsList;
+  SecCfg.CustomSigAlgsList := FSecurityOptions.CustomSigAlgsList;
+  SecCfg.SigAlgPolicy := FSecurityOptions.SigAlgPolicy;
+  SecCfg.EnableTicketKeyRotation := FSecurityOptions.EnableTicketKeyRotation;
+  if not ApplyOpenSslSecurityProfile(FSslCtx, SecCfg, FbUsed, SecStatus, SecErr) then
+  begin
+    Logger.Error('[OpenSSL] Security profile init failed: %s', [SecErr]);
+    CleanupHandles;
+    Exit;
+  end;
+  if FbUsed then
+    Logger.Warn('[OpenSSL] %s', [SecStatus])
+  else
+    Logger.Info('[OpenSSL] %s', [SecStatus]);
+
   if FmTLSCAPath <> '' then
     AddTrustedCertificate(FmTLSCAPath);
 
@@ -596,6 +625,19 @@ begin
     else
       VerifyFlags := SSL_VERIFY_PEER;
     OsslSslCtxSetVerify(FSslCtx, VerifyFlags, @LinuxOpenSslVerifyCallback);
+  end;
+
+  if (FSecurityOptions.CrlFile <> '') and (not LoadOpenSslCrlFile(FSslCtx, FSecurityOptions.CrlFile, SecErr)) then
+  begin
+    Logger.Error('[OpenSSL] CRL load failed: %s', [SecErr]);
+    CleanupHandles;
+    Exit;
+  end;
+  if (FSecurityOptions.OcspStapleFile <> '') and (not ConfigureOpenSslOcspStapling(FSslCtx, FSecurityOptions.OcspStapleFile, SecErr)) then
+  begin
+    Logger.Error('[OpenSSL] OCSP stapling config failed: %s', [SecErr]);
+    CleanupHandles;
+    Exit;
   end;
 
   ComputeCertificateHashFromFile(FTlsCertFile);
@@ -617,6 +659,7 @@ var
   OutBytesRead: Integer;
   AlpnPtr: PByte;
   AlpnLen: Cardinal;
+  NegGroupNid: Int64;
 begin
   Result := False;
   OverlappedEx.SSLOutputSize := 0;
@@ -700,6 +743,12 @@ begin
 
     if Ret = 1 then
     begin
+      if Assigned(OsslSslCtrl) then
+      begin
+        NegGroupNid := OsslSslCtrl(Ssl, SSL_CTRL_GET_NEGOTIATED_GROUP, 0, nil);
+        if NegGroupNid > 0 then
+          Logger.Info('[OpenSSL] Handshake negotiated group NID=%d', [NegGroupNid]);
+      end;
       OverlappedEx.SSLContextValid := True;
       OverlappedEx.SSLNeedsMoreData := False;
       OverlappedEx.SSLStreamHeaderSize := 29;

@@ -1119,6 +1119,13 @@ begin
   Settings.PeerBidiStreamCount     := FPeerBidiStreamCount;
   Settings.PeerUnidiStreamCount    := FPeerUnidiStreamCount;
   Settings.Flags8                  := (0 shl 0) or (1 shl 3);
+  if GetEnvironmentVariable('GHTTPS_QUIC_TEST_LARGE_CERT') = '1' then
+  begin
+    Settings.IsSetFlags := Settings.IsSetFlags or (UInt64(1) shl 11);
+    Settings.InitialWindowPackets := 32;
+    if Settings.HandshakeIdleTimeoutMs < 10000 then
+      Settings.HandshakeIdleTimeoutMs := 10000;
+  end;
   FConfiguration := TMsQuicConfiguration.Create(FMsQuic.Api, FRegistration, FAlpnProtocol, @Settings);
   Logger.Info('MsQuic configuration opened with SendBufferingEnabled=0 (msh3 pattern). Handle: %p', [FConfiguration.Handle]);
 {$ELSE}

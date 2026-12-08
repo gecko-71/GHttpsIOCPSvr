@@ -32,6 +32,8 @@ if ($Help -or ($Config -in @('/?', '-?', '-h', '/h', 'help', '--help'))) {
     Write-Host ""
     Write-Host "Included projects:"
     Write-Host "  - GHttpsIOCPSvr, GHttpsIOCPSvrWebSocket, GHttpsIOCPSvrWebTransport"
+    Write-Host "  - GTermBox (GTermBoxServer, ManageUsers)"
+    Write-Host "  - DEMO2 (MldsaHttpsServerSSL, MldsaHttpsClient, MldsaJwtServer, MldsaJwtClient)"
     Write-Host "  - All 12 projects from DEMO/AllDemos.groupproj"
     Write-Host ""
     Write-Host "Examples:"

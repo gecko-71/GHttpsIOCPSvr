@@ -38,7 +38,8 @@ uses
   GResponse,
   WinApiAdditions,
   GHttpsServerTypes,
-  GOpenSslApi;
+  GOpenSslApi,
+  GSec.Types;
 
 type
   PRTLSRWLock = ^_RTL_SRWLOCK;
@@ -49,6 +50,7 @@ type
     FCredentialsValid: Boolean;
     FAlpnProtoWire: TBytes;
     FKeyPasswordAnsi: AnsiString;
+    FSecurityOptions: TServerSecurityOptions;
     function AcquireLockPtr(var OverlappedEx: TOverlappedEx): PRTLSRWLock;
     function DrainWBioIntoArray(AWBio: PBIO; OutBuf: PByte; MaxCap: Integer; out BytesRead: Integer): Boolean;
     procedure SendRawSocketAll(ASocket: TSocket; DataPtr: PByte; DataLen: Integer);
@@ -56,6 +58,7 @@ type
     function AddTrustedCertToCtx(ACertCtx: PCCERT_CONTEXT): Boolean;
     procedure ReleaseContextUnlocked(var OverlappedEx: TOverlappedEx);
   public
+    property SecurityOptions: TServerSecurityOptions read FSecurityOptions write FSecurityOptions;
     constructor Create;
     destructor Destroy; override;
     procedure Cleanup;
@@ -215,6 +218,7 @@ begin
   FSslCtx := nil;
   FCredentialsValid := False;
   FKeyPasswordAnsi := '';
+  FSecurityOptions := DefaultServerSecurityOptions(spCompat);
   SetLength(FAlpnProtoWire, 9);
   FAlpnProtoWire[0] := 8;
   FAlpnProtoWire[1] := Ord('h');
@@ -689,6 +693,9 @@ var
   VerifyFlags: Integer;
   ExtraCtx: PCCERT_CONTEXT;
   OptionsMask: UInt64;
+  SecCfg: TGSecTlsServerConfig;
+  FbUsed: Boolean;
+  SecStatus, SecErr: string;
 begin
   Result := False;
   Cleanup;
@@ -775,6 +782,28 @@ begin
     Exit;
   end;
 
+  FillChar(SecCfg, SizeOf(SecCfg), 0);
+  SecCfg.Profile := FSecurityOptions.SecurityProfile;
+  SecCfg.EnablePqcHybrid := FSecurityOptions.EnablePqcHybridKeyExchange;
+  SecCfg.SecondaryCertFile := FSecurityOptions.SecondaryCertFile;
+  SecCfg.SecondaryKeyFile := FSecurityOptions.SecondaryKeyFile;
+  SecCfg.TertiaryCertFile := FSecurityOptions.TertiaryCertFile;
+  SecCfg.TertiaryKeyFile := FSecurityOptions.TertiaryKeyFile;
+  SecCfg.CustomGroupsList := FSecurityOptions.CustomGroupsList;
+  SecCfg.CustomSigAlgsList := FSecurityOptions.CustomSigAlgsList;
+  SecCfg.SigAlgPolicy := FSecurityOptions.SigAlgPolicy;
+  SecCfg.EnableTicketKeyRotation := FSecurityOptions.EnableTicketKeyRotation;
+  if not ApplyOpenSslSecurityProfile(FSslCtx, SecCfg, FbUsed, SecStatus, SecErr) then
+  begin
+    Logger.Error('[OpenSSL] Security profile init failed: %s', [SecErr]);
+    Cleanup;
+    Exit;
+  end;
+  if FbUsed then
+    Logger.Warn('[OpenSSL] %s', [SecStatus])
+  else
+    Logger.Info('[OpenSSL] %s', [SecStatus]);
+
   VerifyFlags := SSL_VERIFY_NONE;
   if AmTLSMode = mtlsOptional then
     VerifyFlags := SSL_VERIFY_PEER
@@ -798,6 +827,19 @@ begin
   else
     OsslSslCtxSetVerify(FSslCtx, SSL_VERIFY_NONE, nil);
 
+  if (FSecurityOptions.CrlFile <> '') and (not LoadOpenSslCrlFile(FSslCtx, FSecurityOptions.CrlFile, SecErr)) then
+  begin
+    Logger.Error('[OpenSSL] CRL load failed: %s', [SecErr]);
+    Cleanup;
+    Exit;
+  end;
+  if (FSecurityOptions.OcspStapleFile <> '') and (not ConfigureOpenSslOcspStapling(FSslCtx, FSecurityOptions.OcspStapleFile, SecErr)) then
+  begin
+    Logger.Error('[OpenSSL] OCSP stapling config failed: %s', [SecErr]);
+    Cleanup;
+    Exit;
+  end;
+
   FCredentialsValid := True;
   Logger.Info('[OpenSSL] Credentials initialized (%s)', [GetOpenSslVersionText]);
   Result := True;
@@ -820,6 +862,7 @@ var
   OutBytesRead: Integer;
   AlpnPtr: PByte;
   AlpnLen: Cardinal;
+  NegGroupNid: Int64;
 begin
   Result := False;
   OverlappedEx.SSLOutputSize := 0;
@@ -915,6 +958,12 @@ begin
 
     if Ret = 1 then
     begin
+      if Assigned(OsslSslCtrl) then
+      begin
+        NegGroupNid := OsslSslCtrl(Ssl, SSL_CTRL_GET_NEGOTIATED_GROUP, 0, nil);
+        if NegGroupNid > 0 then
+          Logger.Info('[OpenSSL] Handshake negotiated group NID=%d', [NegGroupNid]);
+      end;
       OverlappedEx.SSLContextValid := True;
       OverlappedEx.SSLStreamHeaderSize := 29;
       OverlappedEx.SSLStreamTrailerSize := 32;

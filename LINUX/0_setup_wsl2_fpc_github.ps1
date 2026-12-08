@@ -233,12 +233,12 @@ if ((-not $VerifyOnly) -or $Sync) {
     $wslShare = "\\wsl.localhost\$Distro$($WorkDir -replace '/', '\')"
     if (Test-Path $wslShare) {
         Write-Host "Syncing clean GitHub repository structure into WSL2 ($WorkDir)..."
-        $projectDirs = @("DEMO", "Http3DelphiV3", "src", "PortableIO", "GTermBox")
+        $projectDirs = @("DEMO", "DEMO2", "Http3DelphiV3", "src", "GSecLib", "PortableIO", "GTermBox")
         foreach ($dirName in $projectDirs) {
             $srcDir = Join-Path $repoRoot $dirName
             $dstDir = Join-Path $wslShare $dirName
             if (Test-Path $srcDir) {
-                robocopy $srcDir $dstDir /E /XD Win32 Win64 __history __recovery .vs http3_src test_ps1 tests references src_old old /XF *.bak* *_v*.pas *_v[0-9]* *.bak_* /MT:8 /R:1 /W:1 /NJH /NJS /NDL /NFL | Out-Null
+                robocopy $srcDir $dstDir /E /XD Win32 Win64 __history __recovery .vs http3_src test_ps1 tests references src_old old archive /XF *.bak* *_v*.pas *_v[0-9]* *.bak_* /MT:8 /R:1 /W:1 /NJH /NJS /NDL /NFL | Out-Null
             }
         }
 
@@ -331,7 +331,7 @@ done
 mkdir -p "$WORK_DIR/bin/certs"
 cp -f "$WORK_DIR"/gen_*.sh "$WORK_DIR"/remove_certs.sh "$WORK_DIR/bin/" 2>/dev/null || true
 
-for demo_dir in "$WORK_DIR"/DEMO/*; do
+for demo_dir in "$WORK_DIR"/DEMO/* "$WORK_DIR"/DEMO2/*; do
   if [ -d "$demo_dir" ]; then
     for cfg in Debug Release; do
       mkdir -p "$demo_dir/Win64/$cfg"
@@ -363,7 +363,9 @@ for demo_dir in "$WORK_DIR"/DEMO/*; do
   fi
 done
 
-find "$WORK_DIR" -path "*/certs/*.sh" -delete 2>/dev/null || true
+find "$WORK_DIR" -path "*/certs/*.sh" ! -path "$WORK_DIR/LINUX/certs/*.sh" -delete 2>/dev/null || true
+mkdir -p "$WORK_DIR/LINUX/certs"
+cp -f "$WORK_DIR"/gen_mtls_test_certs.sh "$WORK_DIR"/gen_quic_cert.sh "$WORK_DIR"/gen_quic_cert_mcp.sh "$WORK_DIR"/gen_w3c_wt_cert.sh "$WORK_DIR"/remove_certs.sh "$WORK_DIR/LINUX/certs/" 2>/dev/null || true
 find "$WORK_DIR" -type f \( -name "localhost.cer" -o -name "server.crt" -o -name "server.key" -o -name "server.pfx" -o -name "server.sha256" -o -name "mcp_server.*" -o -name "client_*.crt" -o -name "client_*.key" -o -name "test_root_ca.*" \) -delete 2>/dev/null || true
 if [ -d "$WORK_DIR/certs" ]; then
   find "$WORK_DIR/certs" -type f -delete 2>/dev/null || true
@@ -426,8 +428,12 @@ echo "FPC Config:   $FPC_PREFIX/etc/fpc.cfg"
 which mc >/dev/null 2>&1 || { echo "MISSING: mc" >&2; exit 1; }
 echo "File Manager: OK (mc $(mc --version | head -n 1 | awk '{print $3}'))"
 
-ldconfig -p | grep -q 'libssl\.so\.3' || { echo "MISSING: libssl.so.3" >&2; exit 1; }
-echo "OpenSSL 3:    OK"
+if [ -x "/home/$USER/openssl-3.5/bin/openssl" ] && [ -f "/home/$USER/openssl-3.5/lib/libssl.so.3" ]; then
+  echo "OpenSSL 3.5:  OK ($(/home/$USER/openssl-3.5/bin/openssl version))"
+else
+  ldconfig -p | grep -q 'libssl\.so\.3' || { echo "MISSING: libssl.so.3" >&2; exit 1; }
+  echo "OpenSSL 3:    OK (system)"
+fi
 ldconfig -p | grep -q 'liburing' || { echo "MISSING: liburing" >&2; exit 1; }
 echo "liburing:     OK"
 ldconfig -p | grep -q 'libmsquic\.so\.2' || { echo "MISSING: libmsquic.so.2" >&2; exit 1; }

@@ -583,6 +583,75 @@ function CertVerifySubjectCertificateContext(pSubject: PCCERT_CONTEXT;
   pIssuer: PCCERT_CONTEXT; var pdwFlags: DWORD): BOOL; stdcall;
   external 'crypt32.dll';
 
+const
+  szOID_NIST_ML_DSA_44 = '2.16.840.1.101.3.4.3.17';
+  szOID_NIST_ML_DSA_65 = '2.16.840.1.101.3.4.3.18';
+  szOID_NIST_ML_DSA_87 = '2.16.840.1.101.3.4.3.19';
+  MS_KEY_STORAGE_PROVIDER = 'Microsoft Software Key Storage Provider';
+  NCRYPT_MACHINE_KEY_FLAG = $00000020;
+  NCRYPT_SILENT_FLAG = $00000040;
+  NCRYPT_OVERWRITE_KEY_FLAG = $00000080;
+  CERT_X500_NAME_STR = 3;
+
+type
+  TCngCryptAlgorithmIdentifier = record
+    pszObjId: PAnsiChar;
+    Parameters: CRYPT_DATA_BLOB;
+  end;
+
+  TCngCryptKeyProvInfo = record
+    pwszContainerName: PWideChar;
+    pwszProvName: PWideChar;
+    dwProvType: DWORD;
+    dwFlags: DWORD;
+    cProvParam: DWORD;
+    rgProvParam: Pointer;
+    dwKeySpec: DWORD;
+  end;
+
+  TCngCertExtension = record
+    pszObjId: PAnsiChar;
+    fCritical: BOOL;
+    Value: CRYPT_DATA_BLOB;
+  end;
+  PCngCertExtension = ^TCngCertExtension;
+
+  TCngCertExtensions = record
+    cExtension: DWORD;
+    rgExtension: PCngCertExtension;
+  end;
+
+function CertStrToNameW(dwCertEncodingType: DWORD; pszX500: LPCWSTR; dwStrType: DWORD;
+  pvReserved: Pointer; pbEncoded: PByte; var pcbEncoded: DWORD; ppszError: Pointer): BOOL; stdcall;
+  external 'crypt32.dll';
+
+function CertCreateSelfSignCertificate(hCryptProvOrNCryptKey: ULONG_PTR; pSubjectIssuerBlob: PCRYPT_DATA_BLOB;
+  dwFlags: DWORD; pKeyProvInfo: Pointer; pSignatureAlgorithm: Pointer;
+  pStartTime: PSYSTEMTIME; pEndTime: PSYSTEMTIME; pExtensions: Pointer): PCCERT_CONTEXT; stdcall;
+  external 'crypt32.dll';
+
+function CertSetCertificateContextProperty(pCertContext: PCCERT_CONTEXT; dwPropId: DWORD;
+  dwFlags: DWORD; pvData: Pointer): BOOL; stdcall;
+  external 'crypt32.dll';
+
+function NCryptOpenStorageProvider(var phProvider: ULONG_PTR; pszProviderName: LPCWSTR;
+  dwFlags: DWORD): LongInt; stdcall;
+  external 'ncrypt.dll';
+
+function NCryptCreatePersistedKey(hProvider: ULONG_PTR; var phKey: ULONG_PTR; pszAlgId: LPCWSTR;
+  pszKeyName: LPCWSTR; dwLegacyKeySpec: DWORD; dwFlags: DWORD): LongInt; stdcall;
+  external 'ncrypt.dll';
+
+function NCryptSetProperty(hObject: ULONG_PTR; pszProperty: LPCWSTR; pbInput: PByte;
+  cbInput: DWORD; dwFlags: DWORD): LongInt; stdcall;
+  external 'ncrypt.dll';
+
+function NCryptFinalizeKey(hKey: ULONG_PTR; dwFlags: DWORD): LongInt; stdcall;
+  external 'ncrypt.dll';
+
+function NCryptFreeObject(hObject: ULONG_PTR): LongInt; stdcall;
+  external 'ncrypt.dll';
+
 function AcceptEx(sListenSocket, sAcceptSocket: TSocket; lpOutputBuffer: Pointer;
   dwReceiveDataLength, dwLocalAddressLength, dwRemoteAddressLength: DWORD;
   var lpdwBytesReceived: DWORD; lpOverlapped: POverlapped): BOOL; stdcall;

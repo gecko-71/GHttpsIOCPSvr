@@ -180,7 +180,7 @@ var
   Ch: Char;
   Dummy: string;
 begin
-  if (Length(AName) > 256) or (Length(AValue) > 4096) or (Length(AName) + Length(AValue) > 8192) then
+  if (Length(AName) > 256) or (Length(AValue) > 16384) or (Length(AName) + Length(AValue) > 32768) then
   begin
     FHasInvalidHeader := True;
     FErrorMessage := 'Single header size limit exceeded';

@@ -53,7 +53,7 @@ type
   public
     Pairs: TList<TPair<RawByteString, RawByteString>>;
     CurrentHeader: TLsxpackHeader;
-    DecodeBuf: array[0..4095] of AnsiChar;
+    DecodeBuf: array[0..16383] of AnsiChar;
     DynamicBuf: Pointer;
     DynamicBufCap: NativeUInt;
     constructor Create;

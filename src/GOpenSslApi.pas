@@ -31,14 +31,17 @@ uses
 {$IFDEF MSWINDOWS}
   Winapi.Windows,
   System.SysUtils,
+  System.Classes,
   System.IOUtils,
-  System.SyncObjs;
+  System.SyncObjs,
+  GSec.Types;
 {$ELSE}
   SysUtils,
   Classes,
   SyncObjs,
   dl,
-  GPlatformCompat;
+  GPlatformCompat,
+  GSec.Types;
 {$ENDIF}
 
 const
@@ -59,8 +62,17 @@ const
 
   SSL_CTRL_EXTRA_CHAIN_CERT = 14;
   SSL_CTRL_SET_SESS_CACHE_MODE = 44;
+  SSL_CTRL_SET_TLSEXT_TICKET_KEYS = 59;
+  SSL_CTRL_SET_TLSEXT_STATUS_REQ_CB = 63;
+  SSL_CTRL_SET_TLSEXT_STATUS_REQ_CB_ARG = 64;
+  SSL_CTRL_SET_TLSEXT_STATUS_REQ_OCSP_RESP = 71;
+  X509_V_FLAG_CRL_CHECK = $4;
+  X509_V_FLAG_CRL_CHECK_ALL = $8;
+  SSL_CTRL_SET_GROUPS_LIST = 92;
+  SSL_CTRL_SET_SIGALGS_LIST = 98;
   SSL_CTRL_SET_MIN_PROTO_VERSION = 123;
   SSL_CTRL_SET_MAX_PROTO_VERSION = 124;
+  SSL_CTRL_GET_NEGOTIATED_GROUP = 134;
 
   TLS1_2_VERSION = $0303;
   TLS1_3_VERSION = $0304;
@@ -69,10 +81,13 @@ const
   SSL_SESS_CACHE_SERVER = $0002;
 
   SSL_OP_NO_TICKET = UInt64($00004000);
+  SSL_OP_NO_COMPRESSION = UInt64($00020000);
   SSL_OP_CIPHER_SERVER_PREFERENCE = UInt64($00400000);
+  SSL_OP_NO_ANTI_REPLAY = UInt64($01000000);
   SSL_OP_NO_SSLv3 = UInt64($02000000);
   SSL_OP_NO_TLSv1 = UInt64($04000000);
   SSL_OP_NO_TLSv1_1 = UInt64($10000000);
+  SSL_OP_NO_RENEGOTIATION = UInt64($40000000);
 
   SSL_FILETYPE_PEM = 1;
   OPENSSL_INIT_LOAD_SSL_STRINGS = UInt64($00200000);
@@ -119,8 +134,10 @@ var
   OsslSslCtxFree: procedure(Ctx: PSSL_CTX); cdecl = nil;
 {$IFDEF MSWINDOWS}
   OsslSslCtxCtrl: function(Ctx: PSSL_CTX; Cmd: Integer; Larg: LongInt; Parg: Pointer): LongInt; cdecl = nil;
+  OsslSslCtxCallbackCtrl: function(Ctx: PSSL_CTX; Cmd: Integer; Fp: Pointer): LongInt; cdecl = nil;
 {$ELSE}
   OsslSslCtxCtrl: function(Ctx: PSSL_CTX; Cmd: Integer; Larg: NativeInt; Parg: Pointer): NativeInt; cdecl = nil;
+  OsslSslCtxCallbackCtrl: function(Ctx: PSSL_CTX; Cmd: Integer; Fp: Pointer): NativeInt; cdecl = nil;
 {$ENDIF}
   OsslSslCtxSetOptions: function(Ctx: PSSL_CTX; Options: UInt64): UInt64; cdecl = nil;
   OsslSslCtxClearOptions: function(Ctx: PSSL_CTX; Options: UInt64): UInt64; cdecl = nil;
@@ -174,6 +191,11 @@ var
   OsslBioCtrlPending: function(Bio: PBIO): NativeUInt; cdecl = nil;
 
   OsslX509StoreAddCert: function(Store: PX509_STORE; Cert: PX509): Integer; cdecl = nil;
+  OsslX509StoreAddCrl: function(Store: PX509_STORE; Crl: Pointer): Integer; cdecl = nil;
+  OsslX509StoreSetFlags: function(Store: PX509_STORE; Flags: NativeUInt): Integer; cdecl = nil;
+  OsslPemReadBioX509Crl: function(Bp: PBIO; X: Pointer; Cb: Pointer; U: Pointer): Pointer; cdecl = nil;
+  OsslX509CrlFree: procedure(Crl: Pointer); cdecl = nil;
+  OsslCryptoMalloc: function(Num: NativeUInt; FileName: PAnsiChar; LineNo: Integer): Pointer; cdecl = nil;
 {$IFDEF MSWINDOWS}
   OsslD2iX509: function(CertPtr: PX509_Ptr; InPtr: PPByte; Len: LongInt): PX509; cdecl = nil;
 {$ELSE}
@@ -204,6 +226,10 @@ var
 {$ENDIF}
   OsslEvpPkeyGetBaseId: function(const PKey: PEVP_PKEY): Integer; cdecl = nil;
   OsslEvpPkeyGetBits: function(const PKey: PEVP_PKEY): Integer; cdecl = nil;
+  OsslEvpPkeyIsA: function(const PKey: PEVP_PKEY; Name: PAnsiChar): Integer; cdecl = nil;
+  OsslEvpPkeyGetGroupName: function(PKey: PEVP_PKEY; GName: PAnsiChar; GNameSz: NativeUInt; out GNameLen: NativeUInt): Integer; cdecl = nil;
+  OsslSslCtrl: function(Ssl: PSSL; Cmd: Integer; Larg: NativeInt; Parg: Pointer): NativeInt; cdecl = nil;
+  OsslSslGroupToName: function(Ssl: PSSL; Id: Integer): PAnsiChar; cdecl = nil;
   OsslX509CheckPrivateKey: function(const X: PX509; const PKey: PEVP_PKEY): Integer; cdecl = nil;
   OsslX509GetSubjectName: function(const X: PX509): PX509_NAME; cdecl = nil;
   OsslX509GetIssuerName: function(const X: PX509): PX509_NAME; cdecl = nil;
@@ -234,6 +260,11 @@ function GetOpenSslLoadError: string;
 function GetOpenSslVersionText: string;
 function GetLastOpenSslErrorString: string;
 procedure ClearOpenSslErrors;
+function RotateOpenSslTicketKeys80(ACtx: PSSL_CTX): Boolean;
+function ApplyOpenSslSecurityProfile(ACtx: PSSL_CTX; const AConfig: TGSecTlsServerConfig;
+  out AFallbackUsed: Boolean; out AStatusMsg: string; out AError: string): Boolean;
+function LoadOpenSslCrlFile(ACtx: PSSL_CTX; const ACrlFile: string; out AError: string): Boolean;
+function ConfigureOpenSslOcspStapling(ACtx: PSSL_CTX; const AOcspDerFile: string; out AError: string): Boolean;
 
 implementation
 
@@ -310,6 +341,7 @@ var
   CryptoName: string;
   SslName: string;
   Missing: string;
+  OptMissing: string;
 {$IFDEF MSWINDOWS}
   SysErr: DWORD;
 {$ENDIF}
@@ -363,8 +395,24 @@ begin
       end;
     end;
 {$ELSE}
-    CryptoName := 'libcrypto.so.3';
-    SslName := 'libssl.so.3';
+    CryptoName := '';
+    if FileExists(ExtractFilePath(ParamStr(0)) + '../../bin/libcrypto.so.3') then
+      CryptoName := ExtractFilePath(ParamStr(0)) + '../../bin/libcrypto.so.3'
+    else if FileExists(ExtractFilePath(ParamStr(0)) + '../bin/libcrypto.so.3') then
+      CryptoName := ExtractFilePath(ParamStr(0)) + '../bin/libcrypto.so.3'
+    else if FileExists('/home/ghttps/openssl-3.5/lib/libcrypto.so.3') then
+      CryptoName := '/home/ghttps/openssl-3.5/lib/libcrypto.so.3'
+    else
+      CryptoName := 'libcrypto.so.3';
+
+    if FileExists(ExtractFilePath(ParamStr(0)) + '../../bin/libssl.so.3') then
+      SslName := ExtractFilePath(ParamStr(0)) + '../../bin/libssl.so.3'
+    else if FileExists(ExtractFilePath(ParamStr(0)) + '../bin/libssl.so.3') then
+      SslName := ExtractFilePath(ParamStr(0)) + '../bin/libssl.so.3'
+    else if FileExists('/home/ghttps/openssl-3.5/lib/libssl.so.3') then
+      SslName := '/home/ghttps/openssl-3.5/lib/libssl.so.3'
+    else
+      SslName := 'libssl.so.3';
     if GCryptoLib = 0 then
     begin
       GCryptoLib := NativeUInt(dlopen(PAnsiChar(AnsiString(CryptoName)), RTLD_NOW or RTLD_GLOBAL));
@@ -422,6 +470,7 @@ begin
     BindProc(GSslLib, 'SSL_CTX_set_default_passwd_cb_userdata', OsslSslCtxSetDefaultPasswdCbUserdata, Missing);
     BindProc(GSslLib, 'SSL_CTX_check_private_key', OsslSslCtxCheckPrivateKey, Missing);
     BindProc(GSslLib, 'SSL_CTX_set_alpn_select_cb', OsslSslCtxSetAlpnSelectCb, Missing);
+    BindProc(GSslLib, 'SSL_CTX_callback_ctrl', OsslSslCtxCallbackCtrl, OptMissing);
 
     BindProc(GSslLib, 'SSL_new', OsslSslNew, Missing);
     BindProc(GSslLib, 'SSL_free', OsslSslFree, Missing);
@@ -465,6 +514,11 @@ begin
     BindProc(GCryptoLib, 'BIO_ctrl_pending', OsslBioCtrlPending, Missing);
 
     BindProc(GCryptoLib, 'X509_STORE_add_cert', OsslX509StoreAddCert, Missing);
+    BindProc(GCryptoLib, 'X509_STORE_add_crl', OsslX509StoreAddCrl, OptMissing);
+    BindProc(GCryptoLib, 'X509_STORE_set_flags', OsslX509StoreSetFlags, OptMissing);
+    BindProc(GCryptoLib, 'PEM_read_bio_X509_CRL', OsslPemReadBioX509Crl, OptMissing);
+    BindProc(GCryptoLib, 'X509_CRL_free', OsslX509CrlFree, OptMissing);
+    BindProc(GCryptoLib, 'CRYPTO_malloc', OsslCryptoMalloc, OptMissing);
     BindProc(GCryptoLib, 'd2i_X509', OsslD2iX509, Missing);
     BindProc(GCryptoLib, 'i2d_X509', OsslI2dX509, Missing);
     BindProc(GCryptoLib, 'X509_free', OsslX509Free, Missing);
@@ -487,6 +541,17 @@ begin
 {$ENDIF}
     BindProc(GCryptoLib, 'EVP_PKEY_get_base_id', OsslEvpPkeyGetBaseId, Missing);
     BindProc(GCryptoLib, 'EVP_PKEY_get_bits', OsslEvpPkeyGetBits, Missing);
+{$IFDEF MSWINDOWS}
+    SetProcPtr(OsslEvpPkeyIsA, GetProcAddress(GCryptoLib, 'EVP_PKEY_is_a'));
+    SetProcPtr(OsslEvpPkeyGetGroupName, GetProcAddress(GCryptoLib, 'EVP_PKEY_get_group_name'));
+    SetProcPtr(OsslSslCtrl, GetProcAddress(GSslLib, 'SSL_ctrl'));
+    SetProcPtr(OsslSslGroupToName, GetProcAddress(GSslLib, 'SSL_group_to_name'));
+{$ELSE}
+    SetProcPtr(OsslEvpPkeyIsA, dlsym(Pointer(GCryptoLib), 'EVP_PKEY_is_a'));
+    SetProcPtr(OsslEvpPkeyGetGroupName, dlsym(Pointer(GCryptoLib), 'EVP_PKEY_get_group_name'));
+    SetProcPtr(OsslSslCtrl, dlsym(Pointer(GSslLib), 'SSL_ctrl'));
+    SetProcPtr(OsslSslGroupToName, dlsym(Pointer(GSslLib), 'SSL_group_to_name'));
+{$ENDIF}
     BindProc(GCryptoLib, 'X509_check_private_key', OsslX509CheckPrivateKey, Missing);
     BindProc(GCryptoLib, 'X509_get_subject_name', OsslX509GetSubjectName, Missing);
     BindProc(GCryptoLib, 'X509_get_issuer_name', OsslX509GetIssuerName, Missing);
@@ -587,6 +652,316 @@ procedure ClearOpenSslErrors;
 begin
   if GOpenSslLoaded and Assigned(OsslErrClearError) then
     OsslErrClearError;
+end;
+
+function RotateOpenSslTicketKeys80(ACtx: PSSL_CTX): Boolean;
+var
+  KeyBuf: array[0..79] of Byte;
+  I: Integer;
+begin
+  Result := False;
+  if (ACtx = nil) or (not Assigned(OsslSslCtxCtrl)) then
+    Exit;
+  for I := 0 to 79 do
+    KeyBuf[I] := Byte((I * 31 + 17) and $FF);
+  Result := OsslSslCtxCtrl(ACtx, SSL_CTRL_SET_TLSEXT_TICKET_KEYS, 80, @KeyBuf[0]) = 1;
+end;
+
+function LoadExtraPemPair(ACtx: PSSL_CTX; const ACertFile, AKeyFile: string; out AError: string): Boolean;
+var
+  CertAnsi, KeyAnsi: UTF8String;
+begin
+  Result := False;
+  AError := '';
+  if (ACertFile = '') or (AKeyFile = '') then
+    Exit;
+  CertAnsi := UTF8String(ACertFile);
+  KeyAnsi := UTF8String(AKeyFile);
+  if OsslSslCtxUseCertificateChainFile(ACtx, PAnsiChar(CertAnsi)) <> 1 then
+  begin
+    AError := 'SSL_CTX_use_certificate_chain_file failed: ' + GetLastOpenSslErrorString;
+    Exit;
+  end;
+  if OsslSslCtxUsePrivateKeyFile(ACtx, PAnsiChar(KeyAnsi), SSL_FILETYPE_PEM) <> 1 then
+  begin
+    AError := 'SSL_CTX_use_PrivateKey_file failed: ' + GetLastOpenSslErrorString;
+    Exit;
+  end;
+  if OsslSslCtxCheckPrivateKey(ACtx) <> 1 then
+  begin
+    AError := 'SSL_CTX_check_private_key failed: ' + GetLastOpenSslErrorString;
+    Exit;
+  end;
+  Result := True;
+end;
+
+function ApplyOpenSslSecurityProfile(ACtx: PSSL_CTX; const AConfig: TGSecTlsServerConfig;
+  out AFallbackUsed: Boolean; out AStatusMsg: string; out AError: string): Boolean;
+var
+  OptionsMask: UInt64;
+  CipherStr, Tls13Str, GroupsStr, FallbackGroups, SigAlgsStr: AnsiString;
+begin
+  Result := False;
+  AFallbackUsed := False;
+  AStatusMsg := 'Compat profile active';
+  AError := '';
+
+  if ACtx = nil then
+  begin
+    AError := 'SSL_CTX is nil';
+    Exit;
+  end;
+
+  if AConfig.Profile = spCompat then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  OptionsMask := SSL_OP_NO_RENEGOTIATION or SSL_OP_NO_COMPRESSION or SSL_OP_NO_ANTI_REPLAY;
+  OsslSslCtxSetOptions(ACtx, OptionsMask);
+
+  if AConfig.Profile = spStrict then
+  begin
+    OsslSslCtxCtrl(ACtx, SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_3_VERSION, nil);
+    OsslSslCtxCtrl(ACtx, SSL_CTRL_SET_MAX_PROTO_VERSION, TLS1_3_VERSION, nil);
+  end
+  else
+  begin
+    OsslSslCtxCtrl(ACtx, SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_2_VERSION, nil);
+    OsslSslCtxCtrl(ACtx, SSL_CTRL_SET_MAX_PROTO_VERSION, TLS1_3_VERSION, nil);
+    if AConfig.CustomCipherList <> '' then
+      CipherStr := UTF8Encode(AConfig.CustomCipherList)
+    else
+      CipherStr := 'ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:' +
+                   'ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:' +
+                   'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:' +
+                   '!aNULL:!eNULL:!MD5:!DSS:!kRSA';
+    if OsslSslCtxSetCipherList(ACtx, PAnsiChar(CipherStr)) <> 1 then
+    begin
+      AError := 'SSL_CTX_set_cipher_list failed: ' + GetLastOpenSslErrorString;
+      Exit;
+    end;
+  end;
+
+  Tls13Str := 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256';
+  if OsslSslCtxSetCiphersuites(ACtx, PAnsiChar(Tls13Str)) <> 1 then
+  begin
+    AError := 'SSL_CTX_set_ciphersuites failed: ' + GetLastOpenSslErrorString;
+    Exit;
+  end;
+
+  if AConfig.CustomGroupsList <> '' then
+    GroupsStr := UTF8Encode(AConfig.CustomGroupsList)
+  else if AConfig.EnablePqcHybrid then
+    GroupsStr := 'X25519MLKEM768:X25519:prime256v1:secp384r1'
+  else
+    GroupsStr := 'X25519:prime256v1:secp384r1';
+
+  if OsslSslCtxCtrl(ACtx, SSL_CTRL_SET_GROUPS_LIST, 0, PAnsiChar(GroupsStr)) <> 1 then
+  begin
+    ClearOpenSslErrors;
+    if AConfig.Profile = spStrict then
+    begin
+      AError := 'Strict profile failed setting groups: ' + string(UTF8ToString(GroupsStr));
+      Exit;
+    end;
+    FallbackGroups := 'X25519:prime256v1:secp384r1';
+    if OsslSslCtxCtrl(ACtx, SSL_CTRL_SET_GROUPS_LIST, 0, PAnsiChar(FallbackGroups)) <> 1 then
+    begin
+      AError := 'Fallback groups failed: ' + GetLastOpenSslErrorString;
+      Exit;
+    end;
+    AFallbackUsed := True;
+    AStatusMsg := 'Fallback groups active: ' + string(UTF8ToString(FallbackGroups));
+  end
+  else
+    AStatusMsg := 'Groups active: ' + string(UTF8ToString(GroupsStr));
+
+  case AConfig.SigAlgPolicy of
+    saMlDsa44: SigAlgsStr := 'mldsa44';
+    saMlDsa65: SigAlgsStr := 'mldsa65';
+    saMlDsa87: SigAlgsStr := 'mldsa87';
+    saRsaPss256: SigAlgsStr := 'rsa_pss_rsae_sha256';
+    saEcdsaP256: SigAlgsStr := 'ecdsa_secp256r1_sha256';
+    saEd25519: SigAlgsStr := 'ed25519';
+  else
+    SigAlgsStr := UTF8Encode(AConfig.CustomSigAlgsList);
+  end;
+  if Length(SigAlgsStr) > 0 then
+  begin
+    if OsslSslCtxCtrl(ACtx, SSL_CTRL_SET_SIGALGS_LIST, 0, PAnsiChar(SigAlgsStr)) <> 1 then
+    begin
+      ClearOpenSslErrors;
+      if AConfig.Profile = spStrict then
+      begin
+        AError := 'Strict profile failed setting sigalgs: ' + string(UTF8ToString(SigAlgsStr));
+        Exit;
+      end;
+      AFallbackUsed := True;
+      AStatusMsg := AStatusMsg + ' | SigAlgs fallback';
+    end
+    else
+      AStatusMsg := AStatusMsg + ' | SigAlgs: ' + string(UTF8ToString(SigAlgsStr));
+  end;
+
+  if (AConfig.SecondaryCertFile <> '') and (AConfig.SecondaryKeyFile <> '') then
+  begin
+    if not LoadExtraPemPair(ACtx, AConfig.SecondaryCertFile, AConfig.SecondaryKeyFile, AError) then
+      Exit;
+  end;
+
+  if (AConfig.TertiaryCertFile <> '') and (AConfig.TertiaryKeyFile <> '') then
+  begin
+    if not LoadExtraPemPair(ACtx, AConfig.TertiaryCertFile, AConfig.TertiaryKeyFile, AError) then
+      Exit;
+  end;
+
+  if AConfig.EnableTicketKeyRotation then
+    RotateOpenSslTicketKeys80(ACtx);
+
+  Result := True;
+end;
+
+var
+  GOcspStapleBytes: TBytes;
+
+function OpenSslOcspStatusCb(ASsl: PSSL; AArg: Pointer): Integer; cdecl;
+var
+  Buf: Pointer;
+  Len: Integer;
+begin
+  Result := SSL_TLSEXT_ERR_NOACK;
+  Len := Length(GOcspStapleBytes);
+  if (Len <= 0) or (not Assigned(OsslCryptoMalloc)) or (not Assigned(OsslSslCtrl)) then
+    Exit;
+  Buf := OsslCryptoMalloc(NativeUInt(Len), nil, 0);
+  if Buf = nil then
+    Exit;
+  Move(GOcspStapleBytes[0], Buf^, Len);
+  if OsslSslCtrl(ASsl, SSL_CTRL_SET_TLSEXT_STATUS_REQ_OCSP_RESP, Len, Buf) <> 1 then
+  begin
+    if Assigned(OsslCryptoFree) then
+      OsslCryptoFree(Buf, nil, 0);
+    Exit;
+  end;
+  Result := SSL_TLSEXT_ERR_OK;
+end;
+
+function LoadOpenSslCrlFile(ACtx: PSSL_CTX; const ACrlFile: string; out AError: string): Boolean;
+var
+  FS: TFileStream;
+  Raw: TBytes;
+  Bio: PBIO;
+  Store: PX509_STORE;
+  Crl: Pointer;
+  AddedCount: Integer;
+begin
+  Result := False;
+  AError := '';
+  if (ACtx = nil) or (ACrlFile = '') then
+    Exit(True);
+  if not FileExists(ACrlFile) then
+  begin
+    AError := 'CRL file not found: ' + ACrlFile;
+    Exit;
+  end;
+  if (not Assigned(OsslSslCtxGetCertStore)) or (not Assigned(OsslX509StoreAddCrl)) or
+     (not Assigned(OsslX509StoreSetFlags)) or (not Assigned(OsslPemReadBioX509Crl)) or
+     (not Assigned(OsslX509CrlFree)) then
+  begin
+    AError := 'OpenSSL CRL exports unavailable';
+    Exit;
+  end;
+  FS := TFileStream.Create({$IFDEF FPC}AnsiString(ACrlFile){$ELSE}ACrlFile{$ENDIF}, fmOpenRead or fmShareDenyNone);
+  try
+    SetLength(Raw, FS.Size);
+    if FS.Size > 0 then
+      FS.ReadBuffer(Raw[0], FS.Size);
+  finally
+    FS.Free;
+  end;
+  if Length(Raw) = 0 then
+  begin
+    AError := 'Empty CRL file: ' + ACrlFile;
+    Exit;
+  end;
+  Store := OsslSslCtxGetCertStore(ACtx);
+  if Store = nil then
+  begin
+    AError := 'SSL_CTX_get_cert_store returned nil';
+    Exit;
+  end;
+  Bio := OsslBioNewMemBuf(@Raw[0], Length(Raw));
+  if Bio = nil then
+  begin
+    AError := 'BIO_new_mem_buf failed for CRL';
+    Exit;
+  end;
+  AddedCount := 0;
+  try
+    while True do
+    begin
+      Crl := OsslPemReadBioX509Crl(Bio, nil, nil, nil);
+      if Crl = nil then
+        Break;
+      try
+        if OsslX509StoreAddCrl(Store, Crl) = 1 then
+          Inc(AddedCount);
+      finally
+        OsslX509CrlFree(Crl);
+      end;
+    end;
+    ClearOpenSslErrors;
+  finally
+    OsslBioFree(Bio);
+  end;
+  if AddedCount = 0 then
+  begin
+    AError := 'No valid CRL entries loaded from ' + ACrlFile;
+    Exit;
+  end;
+  OsslX509StoreSetFlags(Store, X509_V_FLAG_CRL_CHECK or X509_V_FLAG_CRL_CHECK_ALL);
+  Result := True;
+end;
+
+function ConfigureOpenSslOcspStapling(ACtx: PSSL_CTX; const AOcspDerFile: string; out AError: string): Boolean;
+var
+  FS: TFileStream;
+begin
+  Result := False;
+  AError := '';
+  if (ACtx = nil) or (AOcspDerFile = '') then
+    Exit(True);
+  if not FileExists(AOcspDerFile) then
+  begin
+    AError := 'OCSP response file not found: ' + AOcspDerFile;
+    Exit;
+  end;
+  if (not Assigned(OsslSslCtxCallbackCtrl)) or (not Assigned(OsslCryptoMalloc)) then
+  begin
+    AError := 'OpenSSL OCSP stapling exports unavailable';
+    Exit;
+  end;
+  FS := TFileStream.Create({$IFDEF FPC}AnsiString(AOcspDerFile){$ELSE}AOcspDerFile{$ENDIF}, fmOpenRead or fmShareDenyNone);
+  try
+    SetLength(GOcspStapleBytes, FS.Size);
+    if FS.Size > 0 then
+      FS.ReadBuffer(GOcspStapleBytes[0], FS.Size);
+  finally
+    FS.Free;
+  end;
+  if Length(GOcspStapleBytes) = 0 then
+  begin
+    AError := 'Empty OCSP response file: ' + AOcspDerFile;
+    Exit;
+  end;
+  if OsslSslCtxCallbackCtrl(ACtx, SSL_CTRL_SET_TLSEXT_STATUS_REQ_CB, @OpenSslOcspStatusCb) <> 1 then
+  begin
+    AError := 'Failed to register OCSP stapling callback';
+    Exit;
+  end;
+  Result := True;
 end;
 
 initialization

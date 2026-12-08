@@ -214,6 +214,7 @@ type
     FOnWebSocketDisconnect: TWebSocketDisconnectProc;
 {$IFEND}
     FTlsManager: TSchannelTlsManager;
+    FSecurityOptions: TServerSecurityOptions;
     FIpSecurity: TIpSecurityTracker;
     FCorsPolicy: TCorsAndOriginPolicy;
 {$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_WS)}
@@ -325,6 +326,11 @@ type
     procedure SetTlsKeyFile(const Value: string);
     function GetTlsKeyPassword: string;
     procedure SetTlsKeyPassword(const Value: string);
+    function GetSecurityProfile: TSecurityProfile;
+    procedure SetSecurityProfile(const Value: TSecurityProfile);
+    function GetSigAlgPolicy: TSigAlgPolicy;
+    procedure SetSigAlgPolicy(const Value: TSigAlgPolicy);
+    procedure SetSecurityOptions(const Value: TServerSecurityOptions);
 {$IFDEF LINUX}
     function GetUseIOUringBackend: Boolean;
     procedure SetUseIOUringBackend(const Value: Boolean);
@@ -470,6 +476,9 @@ type
     property TlsCertFile: string read GetTlsCertFile write SetTlsCertFile;
     property TlsKeyFile: string read GetTlsKeyFile write SetTlsKeyFile;
     property TlsKeyPassword: string read GetTlsKeyPassword write SetTlsKeyPassword;
+    property SecurityProfile: TSecurityProfile read GetSecurityProfile write SetSecurityProfile;
+    property SigAlgPolicy: TSigAlgPolicy read GetSigAlgPolicy write SetSigAlgPolicy;
+    property SecurityOptions: TServerSecurityOptions read FSecurityOptions write SetSecurityOptions;
 {$IFDEF LINUX}
     property UseIOUringBackend: Boolean read GetUseIOUringBackend write SetUseIOUringBackend;
     property AllowWeakKeyPerms: Boolean read GetAllowWeakKeyPerms write SetAllowWeakKeyPerms;
@@ -549,6 +558,10 @@ var
   MaxReqPtr: PInt64;
   MtlsModePtr: Pointer;
   CompPortPtr: PHandle;
+  EnvVal: string;
+  AlgList: TStringList;
+  AlgIdx: Integer;
+  AlgArr: TArray<string>;
 begin
   inherited Create;
 
@@ -585,6 +598,62 @@ begin
 
   FTlsManager := TSchannelTlsManager.Create(ResolvedSubject, ACertificateStore);
   FTlsManager.SSLShutdownTimeout := 200;
+  if SameText(Trim(GetEnvironmentVariable('GHTTPS_SECURITY_PROFILE')), 'strict') then
+    FSecurityOptions := DefaultServerSecurityOptions(spStrict)
+  else if SameText(Trim(GetEnvironmentVariable('GHTTPS_SECURITY_PROFILE')), 'modern') then
+    FSecurityOptions := DefaultServerSecurityOptions(spModern)
+  else
+    FSecurityOptions := DefaultServerSecurityOptions(spCompat);
+  EnvVal := Trim(GetEnvironmentVariable('GHTTPS_CUSTOM_GROUPS'));
+  if EnvVal <> '' then
+    FSecurityOptions.CustomGroupsList := EnvVal;
+  EnvVal := Trim(GetEnvironmentVariable('GHTTPS_CUSTOM_SIGALGS'));
+  if EnvVal <> '' then
+    FSecurityOptions.CustomSigAlgsList := EnvVal;
+  EnvVal := Trim(GetEnvironmentVariable('GHTTPS_SECONDARY_CERT'));
+  if EnvVal <> '' then
+    FSecurityOptions.SecondaryCertFile := EnvVal;
+  EnvVal := Trim(GetEnvironmentVariable('GHTTPS_SECONDARY_KEY'));
+  if EnvVal <> '' then
+    FSecurityOptions.SecondaryKeyFile := EnvVal;
+  EnvVal := Trim(GetEnvironmentVariable('GHTTPS_TERTIARY_CERT'));
+  if EnvVal <> '' then
+    FSecurityOptions.TertiaryCertFile := EnvVal;
+  EnvVal := Trim(GetEnvironmentVariable('GHTTPS_TERTIARY_KEY'));
+  if EnvVal <> '' then
+    FSecurityOptions.TertiaryKeyFile := EnvVal;
+  EnvVal := Trim(GetEnvironmentVariable('GHTTPS_MTLS_CRL_FILE'));
+  if EnvVal <> '' then
+    FSecurityOptions.CrlFile := EnvVal;
+  EnvVal := Trim(GetEnvironmentVariable('GHTTPS_OCSP_STAPLE_FILE'));
+  if EnvVal <> '' then
+    FSecurityOptions.OcspStapleFile := EnvVal;
+  if GetEnvironmentVariable('GHTTPS_DISABLE_TICKET_ROTATION') = '1' then
+    FSecurityOptions.EnableTicketKeyRotation := False;
+  if GetEnvironmentVariable('GHTTPS_ENABLE_RFC9964_JWT') = '1' then
+  begin
+    FSecurityOptions.EnableRfc9964Jwt := True;
+    FJWTManager.EnableRfc9964Jwt := True;
+  end;
+  if GetEnvironmentVariable('GHTTPS_ENFORCE_JTI_REPLAY') = '1' then
+    FJWTManager.EnforceJtiReplay := True;
+  EnvVal := Trim(GetEnvironmentVariable('GHTTPS_JWT_ALLOWED_ALGS'));
+  if EnvVal <> '' then
+  begin
+    AlgList := TStringList.Create;
+    try
+      AlgList.StrictDelimiter := True;
+      AlgList.Delimiter := ',';
+      AlgList.DelimitedText := EnvVal;
+      SetLength(AlgArr, AlgList.Count);
+      for AlgIdx := 0 to AlgList.Count - 1 do
+        AlgArr[AlgIdx] := Trim(AlgList[AlgIdx]);
+      FJWTManager.AllowedAlgorithms := AlgArr;
+    finally
+      AlgList.Free;
+    end;
+  end;
+  FTlsManager.SecurityOptions := FSecurityOptions;
 
   FIpSecurity := TIpSecurityTracker.Create;
   FIpSecurity.MaxConnectionsPerIP := 100;
@@ -1341,7 +1410,13 @@ begin
     for i := 0 to FIocpEngine.WorkerThreads.Count - 1 do
       Handles[i] := FIocpEngine.WorkerThreads[i];
 
-    WaitResult := WaitForMultipleObjects(Min(Length(Handles), 64), @Handles[0], True, 1000);
+    WaitResult := WaitForMultipleObjects(Min(Length(Handles), 64), @Handles[0], True, 3000);
+    if (WaitResult = WAIT_TIMEOUT) and (FIocpEngine.CompletionPort <> 0) then
+    begin
+      for i := 1 to FIocpEngine.WorkerThreads.Count do
+        PostQueuedCompletionStatus(FIocpEngine.CompletionPort, 0, 0, nil);
+      WaitResult := WaitForMultipleObjects(Min(Length(Handles), 64), @Handles[0], True, 2500);
+    end;
     Logger.Info(Format('[STOP-10] WaitForMultipleObjects result: %d', [WaitResult]));
   end;
 
@@ -1368,6 +1443,7 @@ begin
   end;
 
   Logger.Info('[STOP-13] SSL cleanup...');
+  FIocpEngine.DrainActiveOverlappedOnStop;
   FTlsManager.CleanupHandles;
 
   Logger.Info('[STOP-14] Executing WSACleanup...');
@@ -1655,9 +1731,8 @@ begin
         Response.SetStatus(hsURITooLong);
         Response.AddTextContent('application/json', '{"error":"URI Too Long","message":"' + Request.ErrorMessage + '"}');
       end
-      else if ContainsText(Request.ErrorMessage, 'Header line exceeds') or
-              ContainsText(Request.ErrorMessage, 'Headers size will exceed') or
-              ContainsText(Request.ErrorMessage, 'Headers block size') then
+      else if Request.
+      IsHeaderTooLarge then
       begin
         Response.SetStatus(hsRequestHeaderFieldsTooLarge);
         Response.AddTextContent('application/json', '{"error":"Request Header Fields Too Large","message":"' + Request.ErrorMessage + '"}');
@@ -2476,6 +2551,34 @@ end;
 procedure TGHttpsServerIOCP.SetTlsKeyPassword(const Value: string);
 begin
   FTlsManager.TlsKeyPassword := Value;
+end;
+
+function TGHttpsServerIOCP.GetSecurityProfile: TSecurityProfile;
+begin
+  Result := FSecurityOptions.SecurityProfile;
+end;
+
+procedure TGHttpsServerIOCP.SetSecurityProfile(const Value: TSecurityProfile);
+begin
+  FSecurityOptions := DefaultServerSecurityOptions(Value);
+  FTlsManager.SecurityOptions := FSecurityOptions;
+end;
+
+function TGHttpsServerIOCP.GetSigAlgPolicy: TSigAlgPolicy;
+begin
+  Result := FSecurityOptions.SigAlgPolicy;
+end;
+
+procedure TGHttpsServerIOCP.SetSigAlgPolicy(const Value: TSigAlgPolicy);
+begin
+  FSecurityOptions.SigAlgPolicy := Value;
+  FTlsManager.SecurityOptions := FSecurityOptions;
+end;
+
+procedure TGHttpsServerIOCP.SetSecurityOptions(const Value: TServerSecurityOptions);
+begin
+  FSecurityOptions := Value;
+  FTlsManager.SecurityOptions := FSecurityOptions;
 end;
 
 {$IFDEF LINUX}

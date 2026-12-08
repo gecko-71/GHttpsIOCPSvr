@@ -2,42 +2,85 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORK_DIR="$(cd "$SCRIPT_DIR/../.." && pwd 2>/dev/null || cd "$SCRIPT_DIR/.." && pwd 2>/dev/null || pwd)"
-
-VERIFY_ONLY=0
-if [ "$1" = "-v" ] || [ "$1" = "--verify-only" ]; then
-  VERIFY_ONLY=1
+BASE_DIR="${WORK_DIR:-$SCRIPT_DIR}"
+if [ -z "${WORK_DIR:-}" ] && [ "$(basename "$SCRIPT_DIR")" = "certs" ] && [ "$(basename "$(dirname "$SCRIPT_DIR")")" = "LINUX" ]; then
+  BASE_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 fi
 
-SEARCH_DIRS=(
-  "$WORK_DIR/certs"
-  "$WORK_DIR/Win64/Debug/certs"
-  "$WORK_DIR/Win64/Release/certs"
-  "$WORK_DIR/bin/certs"
-  "$WORK_DIR/test_certs"
-  "$WORK_DIR/DEMO"
-  "$HOME/work/certs"
-  "$HOME/work/Win64/Debug/certs"
-  "$HOME/work/Win64/Release/certs"
-  "$HOME/work/bin/certs"
-  "$HOME/work/test_certs"
-  "$HOME/work/DEMO"
-  "./certs"
-  "./test_certs"
-  "./bin/certs"
-  "./DEMO"
-)
+VERIFY_ONLY=0
+TARGET_DIR=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -v|--verify-only)
+      VERIFY_ONLY=1
+      shift
+      ;;
+    --target-dir)
+      TARGET_DIR="$2"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
+if [ -n "$TARGET_DIR" ]; then
+  SEARCH_DIRS=("$TARGET_DIR")
+else
+  SEARCH_DIRS=(
+    "$BASE_DIR/certs"
+    "$BASE_DIR/Win64/Debug/certs"
+    "$BASE_DIR/Win64/Release/certs"
+    "$BASE_DIR/bin/certs"
+    "$BASE_DIR/test_certs"
+    "$BASE_DIR/DEMO"
+    "$BASE_DIR/DEMO2"
+    "$BASE_DIR/GTermBox"
+    "$BASE_DIR/GMcpSvr"
+    "$BASE_DIR/benchmark_suite"
+    "$HOME/work/certs"
+    "$HOME/work/Win64/Debug/certs"
+    "$HOME/work/Win64/Release/certs"
+    "$HOME/work/bin/certs"
+    "$HOME/work/test_certs"
+    "$HOME/work/DEMO"
+    "$HOME/work/DEMO2"
+    "$HOME/work/GTermBox"
+    "$HOME/work/GMcpSvr"
+    "$HOME/work/benchmark_suite"
+    "./certs"
+    "./test_certs"
+    "./bin/certs"
+    "./DEMO"
+    "./DEMO2"
+  )
+fi
 
 TARGET_FILES=(
   "server.crt"
   "server.key"
   "server.pfx"
   "server.sha256"
+  "server_rsa.crt"
+  "server_rsa.key"
+  "server_mldsa.crt"
+  "server_mldsa.key"
+  "server_ecdsa.crt"
+  "server_ecdsa.key"
+  "server_prev.crt"
+  "server_prev.key"
+  "server_hashes.json"
   "localhost.cer"
   "localhost.crt"
   "localhost.key"
   "mcp_server.crt"
   "mcp_server.key"
+  "mcp_server_rsa.crt"
+  "mcp_server_rsa.key"
+  "mcp_server_mldsa.crt"
+  "mcp_server_mldsa.key"
   "test_root_ca.crt"
   "test_root_ca.key"
   "rogue_ca.crt"
@@ -51,6 +94,9 @@ TARGET_FILES=(
   "client_expired.crt"
   "client_expired.key"
   "client_expired.pfx"
+  "client_non_whitelisted.crt"
+  "client_non_whitelisted.key"
+  "client_non_whitelisted.pfx"
   "client_pinned.crt"
   "client_pinned.key"
   "client_pinned.pfx"

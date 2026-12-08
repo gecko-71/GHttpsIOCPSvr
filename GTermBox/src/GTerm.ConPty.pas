@@ -23,6 +23,10 @@
 }
 unit GTerm.ConPty;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
 interface
 
 uses
@@ -115,11 +119,13 @@ type
 
   TJobMonitorThread = class(TThread)
   private
+{$IFDEF MSWINDOWS}
     FIocp: THandle;
     FRootPid: DWORD;
     FBlockGuiApps: Boolean;
     FOnGuiDetected: TJobGuiDetectedEvent;
     FLock: TCriticalSection;
+{$ENDIF}
   protected
     procedure Execute; override;
   public
@@ -130,16 +136,16 @@ type
 
   TGTermConPty = class
   private
-    FHPty: HPCON;
-    FInputRead: THandle;
-    FInputWrite: THandle;
-    FOutputRead: THandle;
-    FOutputWrite: THandle;
 {$IFDEF LINUX}
     FMasterFd: cint;
     FSlaveFd: cint;
     FChildPid: TPid;
 {$ELSE}
+    FHPty: HPCON;
+    FInputRead: THandle;
+    FInputWrite: THandle;
+    FOutputRead: THandle;
+    FOutputWrite: THandle;
     FProcessInfo: TProcessInformation;
     FJobHandle: THandle;
     FJobIocp: THandle;
@@ -149,6 +155,7 @@ type
     FGrantedDirs: TArray<string>;
     FLastWarnedGuiExe: string;
     FLastWarnedGuiTick: UInt64;
+    FWarnGuiApps: Boolean;
 {$ENDIF}
     FReaderThread: TPtyReaderThread;
     FWatcherThread: TProcessWatcherThread;
@@ -160,7 +167,6 @@ type
     FOnProcessTerminated: TProcessTerminatedEvent;
     FSandboxMode: TSandboxMode;
     FBlockGuiApps: Boolean;
-    FWarnGuiApps: Boolean;
     FExtendedUiLimits: Boolean;
     FStopping: Integer;
     FStopEvent: THandle;
@@ -2536,9 +2542,9 @@ begin
   FreeAndNil(GSandboxDesktopLock);
 end;
 {$ELSE}
-function openpty(amaster: Pcint; aslave: Pcint; name: PChar; termp: Pointer; winp: Pointer): cint; cdecl; external 'c' name 'openpty';
+function openpty(amaster: Pcint; aslave: Pcint; name: PAnsiChar; termp: Pointer; winp: Pointer): cint; cdecl; external 'c' name 'openpty';
 function login_tty(fd: cint): cint; cdecl; external 'c' name 'login_tty';
-function execve(path: PChar; argv: Pointer; envp: Pointer): Integer; cdecl; external 'c' name 'execve';
+function execve(path: PAnsiChar; argv: Pointer; envp: Pointer): Integer; cdecl; external 'c' name 'execve';
 function unshare(flags: cint): cint; cdecl; external 'c' name 'unshare';
 const
   CLONE_NEWUSER = $10000000;
@@ -2755,12 +2761,14 @@ end;
 function TGTermConPty.StartProcess(const ACommandLine: string; const AWorkingDir: string; const AAllowedDirsRead: TArray<string>; const AAllowedDirsWrite: TArray<string>; const AEnvironmentVars: TArray<string>; ANetworkAccess: Boolean): Boolean;
 var
   Pid: TPid;
-  Argv: array[0..3] of PChar;
-  EnvList: TStringList;
-  Envp: array of PChar;
+  Argv: array[0..3] of PAnsiChar;
+  EnvStrs: array of AnsiString;
+  Envp: array of PAnsiChar;
+  EnvCount: Integer;
   I: Integer;
   FdIdx: cint;
-  ShellExecCmd: string;
+  WorkDirAnsi: AnsiString;
+  ShellExecCmd: AnsiString;
 begin
   Result := False;
   if FRunning then
@@ -2794,37 +2802,45 @@ begin
       unshare(CLONE_NEWUSER or CLONE_NEWNET);
 
     if AWorkingDir <> '' then
-      fpChdir(PChar(AWorkingDir));
-
-    EnvList := TStringList.Create;
-    try
-      EnvList.Add('TERM=xterm-256color');
-      EnvList.Add('COLORTERM=truecolor');
-      EnvList.Add('LANG=en_US.UTF-8');
-      EnvList.Add('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
-      if AWorkingDir <> '' then
-      begin
-        EnvList.Add('HOME=' + AWorkingDir);
-        EnvList.Add('USERPROFILE=' + AWorkingDir);
-      end;
-      for I := 0 to High(AEnvironmentVars) do
-        EnvList.Add(AEnvironmentVars[I]);
-
-      SetLength(Envp, EnvList.Count + 1);
-      for I := 0 to EnvList.Count - 1 do
-        Envp[I] := PChar(EnvList[I]);
-      Envp[EnvList.Count] := nil;
-
-      ShellExecCmd := 'exec ' + ACommandLine;
-      Argv[0] := '/bin/sh';
-      Argv[1] := '-c';
-      Argv[2] := PChar(ShellExecCmd);
-      Argv[3] := nil;
-
-      execve('/bin/sh', @Argv[0], @Envp[0]);
-    finally
-      EnvList.Free;
+    begin
+      WorkDirAnsi := AnsiString(UTF8Encode(AWorkingDir));
+      fpChdir(PAnsiChar(WorkDirAnsi));
     end;
+
+    EnvCount := 4 + Length(AEnvironmentVars);
+    if AWorkingDir <> '' then
+      Inc(EnvCount, 2);
+    SetLength(EnvStrs, EnvCount);
+    EnvStrs[0] := 'TERM=xterm-256color';
+    EnvStrs[1] := 'COLORTERM=truecolor';
+    EnvStrs[2] := 'LANG=en_US.UTF-8';
+    EnvStrs[3] := 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+    EnvCount := 4;
+    if AWorkingDir <> '' then
+    begin
+      EnvStrs[EnvCount] := AnsiString(UTF8Encode('HOME=' + AWorkingDir));
+      Inc(EnvCount);
+      EnvStrs[EnvCount] := AnsiString(UTF8Encode('USERPROFILE=' + AWorkingDir));
+      Inc(EnvCount);
+    end;
+    for I := 0 to High(AEnvironmentVars) do
+    begin
+      EnvStrs[EnvCount] := AnsiString(UTF8Encode(AEnvironmentVars[I]));
+      Inc(EnvCount);
+    end;
+
+    SetLength(Envp, EnvCount + 1);
+    for I := 0 to EnvCount - 1 do
+      Envp[I] := PAnsiChar(EnvStrs[I]);
+    Envp[EnvCount] := nil;
+
+    ShellExecCmd := AnsiString(UTF8Encode('exec ' + ACommandLine));
+    Argv[0] := PAnsiChar('/bin/sh');
+    Argv[1] := PAnsiChar('-c');
+    Argv[2] := PAnsiChar(ShellExecCmd);
+    Argv[3] := nil;
+
+    execve(PAnsiChar('/bin/sh'), @Argv[0], @Envp[0]);
     fpExit(127);
   end;
 
@@ -2934,7 +2950,7 @@ function TGTermConPty.WriteInput(const AStr: string): Integer;
 var
   Data: TBytes;
 begin
-  Data := TEncoding.UTF8.GetBytes(AStr);
+  Data := TEncoding.UTF8.GetBytes({$IFDEF FPC}UnicodeString(AStr){$ELSE}AStr{$ENDIF});
   Result := WriteInput(Data);
 end;
 
@@ -3161,12 +3177,12 @@ var
   Attr5, Attr7: DWORD;
 {$ENDIF}
 begin
-  ProfileDir5  := TPath.Combine(AWorkingDir, 'Documents' + PathDelim + 'WindowsPowerShell');
-  ProfileFile5 := TPath.Combine(ProfileDir5,  'Microsoft.PowerShell_profile.ps1');
-  ProfileDir7  := TPath.Combine(AWorkingDir, 'Documents' + PathDelim + 'PowerShell');
-  ProfileFile7 := TPath.Combine(ProfileDir7,  'Microsoft.PowerShell_profile.ps1');
-  ProfileDirLinux  := TPath.Combine(AWorkingDir, '.config' + PathDelim + 'powershell');
-  ProfileFileLinux := TPath.Combine(ProfileDirLinux, 'Microsoft.PowerShell_profile.ps1');
+  ProfileDir5  := GPathCombine(AWorkingDir, 'Documents' + PathDelim + 'WindowsPowerShell');
+  ProfileFile5 := GPathCombine(ProfileDir5,  'Microsoft.PowerShell_profile.ps1');
+  ProfileDir7  := GPathCombine(AWorkingDir, 'Documents' + PathDelim + 'PowerShell');
+  ProfileFile7 := GPathCombine(ProfileDir7,  'Microsoft.PowerShell_profile.ps1');
+  ProfileDirLinux  := GPathCombine(AWorkingDir, '.config' + PathDelim + 'powershell');
+  ProfileFileLinux := GPathCombine(ProfileDirLinux, 'Microsoft.PowerShell_profile.ps1');
 
   MustRestrict := False;
   if FSandboxMode = smStandard then
@@ -3174,16 +3190,16 @@ begin
   else
   begin
     for EnvVar in AExtraEnv do
-      if SameText(EnvVar, 'GTERM_RESTRICT_PS=1') then
+      if GSameTextASCII(EnvVar, 'GTERM_RESTRICT_PS=1') then
       begin
         MustRestrict := True;
         Break;
       end;
   end;
 
-  ForceDirectories(ProfileDir5);
-  ForceDirectories(ProfileDir7);
-  ForceDirectories(ProfileDirLinux);
+  GForceDirectories(ProfileDir5);
+  GForceDirectories(ProfileDir7);
+  GForceDirectories(ProfileDirLinux);
 
 {$IFDEF MSWINDOWS}
   Attr5 := GetFileAttributesW(PWideChar(ProfileFile5));
@@ -3200,47 +3216,47 @@ begin
 
   SL := TStringList.Create;
   try
-    SL.Text := ProfileContent;
-    if (not FileExists(ProfileFile5)) or (TFile.ReadAllText(ProfileFile5, TEncoding.UTF8) <> ProfileContent) then
+    SL.Text := {$IFDEF FPC}AnsiString(UTF8Encode(ProfileContent)){$ELSE}ProfileContent{$ENDIF};
+    if (not GFileExists(ProfileFile5)) or (GReadAllTextUtf8(ProfileFile5) <> ProfileContent) then
     begin
 {$IFDEF MSWINDOWS}
       SetFileAttributesW(PWideChar(ProfileFile5), FILE_ATTRIBUTE_NORMAL);
 {$ELSE}
-      fpChmod(ProfileFile5, &644);
+      fpChmod(RawByteString(UTF8Encode(ProfileFile5)), &644);
 {$ENDIF}
-      SL.SaveToFile(ProfileFile5, TEncoding.UTF8);
-      Logger.Info(Format('[ConPTY] PS profile updated: %s', [ProfileFile5]));
+      SL.SaveToFile({$IFDEF FPC}AnsiString(UTF8Encode(ProfileFile5)){$ELSE}ProfileFile5{$ENDIF}, TEncoding.UTF8);
+      Logger.Info('[ConPTY] PS profile updated: ' + ProfileFile5);
     end;
 {$IFDEF MSWINDOWS}
     SetFileAttributesW(PWideChar(ProfileFile5), FILE_ATTRIBUTE_READONLY);
 {$ELSE}
-    fpChmod(ProfileFile5, &444);
+    fpChmod(RawByteString(UTF8Encode(ProfileFile5)), &444);
 {$ENDIF}
-    if (not FileExists(ProfileFile7)) or (TFile.ReadAllText(ProfileFile7, TEncoding.UTF8) <> ProfileContent) then
+    if (not GFileExists(ProfileFile7)) or (GReadAllTextUtf8(ProfileFile7) <> ProfileContent) then
     begin
 {$IFDEF MSWINDOWS}
       SetFileAttributesW(PWideChar(ProfileFile7), FILE_ATTRIBUTE_NORMAL);
 {$ELSE}
-      fpChmod(ProfileFile7, &644);
+      fpChmod(RawByteString(UTF8Encode(ProfileFile7)), &644);
 {$ENDIF}
-      SL.SaveToFile(ProfileFile7, TEncoding.UTF8);
-      Logger.Info(Format('[ConPTY] PS7 profile updated: %s', [ProfileFile7]));
+      SL.SaveToFile({$IFDEF FPC}AnsiString(UTF8Encode(ProfileFile7)){$ELSE}ProfileFile7{$ENDIF}, TEncoding.UTF8);
+      Logger.Info('[ConPTY] PS7 profile updated: ' + ProfileFile7);
     end;
 {$IFDEF MSWINDOWS}
     SetFileAttributesW(PWideChar(ProfileFile7), FILE_ATTRIBUTE_READONLY);
 {$ELSE}
-    fpChmod(ProfileFile7, &444);
+    fpChmod(RawByteString(UTF8Encode(ProfileFile7)), &444);
 {$ENDIF}
-    if (not FileExists(ProfileFileLinux)) or (TFile.ReadAllText(ProfileFileLinux, TEncoding.UTF8) <> ProfileContent) then
+    if (not GFileExists(ProfileFileLinux)) or (GReadAllTextUtf8(ProfileFileLinux) <> ProfileContent) then
     begin
 {$IFNDEF MSWINDOWS}
-      fpChmod(ProfileFileLinux, &644);
+      fpChmod(RawByteString(UTF8Encode(ProfileFileLinux)), &644);
 {$ENDIF}
-      SL.SaveToFile(ProfileFileLinux, TEncoding.UTF8);
-      Logger.Info(Format('[ConPTY] Linux PS profile updated: %s', [ProfileFileLinux]));
+      SL.SaveToFile({$IFDEF FPC}AnsiString(UTF8Encode(ProfileFileLinux)){$ELSE}ProfileFileLinux{$ENDIF}, TEncoding.UTF8);
+      Logger.Info('[ConPTY] Linux PS profile updated: ' + ProfileFileLinux);
     end;
 {$IFNDEF MSWINDOWS}
-    fpChmod(ProfileFileLinux, &444);
+    fpChmod(RawByteString(UTF8Encode(ProfileFileLinux)), &444);
 {$ENDIF}
   finally
     SL.Free;

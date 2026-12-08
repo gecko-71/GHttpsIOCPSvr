@@ -1,43 +1,50 @@
 # GHttpsServerIOCP - A Multi-Protocol HTTP, HTTPS, WebSocket, HTTP/3 & WebTransport Server in Delphi
 
-This server is built in Delphi using asynchronous and multithreaded architecture, with full cross-platform compilation support for **Linux x86_64** via **Free Pascal Compiler (FPC 3.3.1, `-Mdelphi`)**. On Windows, the server utilizes I/O Completion Ports (IOCP) and the native Windows TLS/SSL stack (SChannel) alongside an optional OpenSSL 3.x (`tpOpenSSL`) engine; on Linux, it runs natively on `epoll` and `io_uring` I/O backends with OpenSSL 3.x (`libssl.so.3` / `libcrypto.so.3`), `libmsquic.so.2`, `libls-qpack.so`, and RFC 6455 WebSockets, ensuring high throughput, minimal latency, and robust enterprise security.
+This server is built in Delphi using an asynchronous and multithreaded architecture, with full cross-platform compilation support for **Linux x86_64** via **Free Pascal Compiler (FPC 3.3.1, `-Mdelphi`)**. On Windows, the server utilizes I/O Completion Ports (IOCP) and the native Windows TLS/SSL stack (SChannel, including Windows 11 CNG ML-DSA-65 support) alongside an optional **OpenSSL 3.5** (`tpOpenSSL`) engine; on Linux, it runs natively on `epoll` and `io_uring` I/O backends with **OpenSSL 3.5** (`libssl.so.3` / `libcrypto.so.3`), `libmsquic.so.2`, `libls-qpack.so`, and RFC 6455 WebSockets, ensuring high throughput, minimal latency, and enterprise-grade classical and post-quantum security.
 
-It serves as a high-performance foundation for REST APIs, real-time WebSocket communication, next-generation HTTP/3 services, and ultra-low-latency WebTransport applications across both Windows and Linux (including WSL2 and Docker environments).
+It serves as a high-performance foundation for REST APIs, real-time WebSocket communication, next-generation HTTP/3 services, ultra-low-latency WebTransport applications, and post-quantum (FIPS 204 ML-DSA / FIPS 203 ML-KEM) TLS 1.3 and JWT deployments across both Windows and Linux (including WSL2 and Docker environments).
 
 ---
 
 ## Key Features
 
 *   **Hybrid Multi-Protocol Architecture:**
-    *   **HTTP/1.1 (TCP):** Ultra-fast plaintext HTTP engine with zero-cost SChannel bypass.
-    *   **HTTPS (TLS 1.3 / 1.2):** Native Windows SChannel SSPI integration by default (`tpSchannel`, zero external TLS dependencies, Windows CNG certificate store integration) with an optional OpenSSL 3.x (`tpOpenSSL`) engine loaded dynamically on demand from file-based PEM certificates (`certs\server.crt` / `server.key`) and ALPN negotiation.
-    *   **WebSocket (`ws://` and `wss://`):** Fully asynchronous RFC 6455 implementation with framing, ping/pong heartbeats, fragmentation support, and custom route handlers.
-    *   **HTTP/3 over QUIC (UDP):** Next-gen HTTP/3 engine powered by Microsoft `msquic.dll` and QPACK header compression. Seamless `Alt-Svc` header advertisement for automatic browser upgrades.
-    *   **WebTransport over HTTP/3 (RFC 9220):** Bidirectional transport over QUIC, supporting unidirectional and bidirectional streams, datagrams (RFC 9297), and dedicated CONNECT session multiplexing.
+    *   **HTTP/1.1 (TCP):** High-speed plaintext HTTP engine with zero-cost TLS bypass.
+    *   **HTTPS (TLS 1.3 / 1.2):** Native Windows SChannel SSPI integration by default (`tpSchannel`, zero external TLS dependencies, Windows CNG certificate store integration, including Windows 11 CNG ML-DSA-65 support) with an optional **OpenSSL 3.5** (`tpOpenSSL`) engine loaded dynamically on demand from file-based PEM certificates (`certs\server.crt` / `server.key`) and ALPN negotiation.
+    *   **WebSocket (`ws://` and `wss://`):** Fully asynchronous RFC 6455 implementation with framing, ping/pong heartbeats, fragmentation support, origin validation, and custom route handlers.
+    *   **HTTP/3 over QUIC (UDP):** HTTP/3 engine powered by Microsoft `msquic.dll` / `msquicSSL.dll` / `libmsquic.so.2` and LiteSpeed QPACK header compression (`ls-qpack`). Seamless `Alt-Svc` header advertisement for automatic browser upgrades.
+    *   **WebTransport over HTTP/3 (RFC 9220):** Bidirectional transport over QUIC, supporting unidirectional and bidirectional streams, datagrams (RFC 9297), origin checks, and dedicated CONNECT session multiplexing.
 *   **Flexible Protocol Operating Modes:**
-    *   **Dual-Stack Mode (`-mode:dual`):** Simultaneous listening on plaintext HTTP (default: `8080`) and encrypted HTTPS (default: `8443`) within a unified IOCP completion engine. Supports optional automatic `301 Moved Permanently` redirects (`-redirect`).
+    *   **Dual-Stack Mode (`-mode:dual`):** Simultaneous listening on plaintext HTTP (default: `8080`) and encrypted HTTPS (default: `8443`) within a unified I/O engine. Supports optional automatic `301 Moved Permanently` redirects (`-redirect`).
     *   **HTTP-Only Mode (`-mode:http`):** Operates without any SSL/TLS certificates or TLS engine overhead. Ideal for internal microservices, proxies, or reverse-proxy backends.
-    *   **HTTPS-Only Mode (`-mode:https`):** Purely encrypted TLS 1.3/1.2 (`SChannel` or `OpenSSL 3.x` when `tpOpenSSL` is active) on port `8443` + HTTP/3 (UDP `8443`). Plaintext HTTP requests are rejected with `400 Bad Request`.
+    *   **HTTPS-Only Mode (`-mode:https`):** Purely encrypted TLS 1.3/1.2 (`SChannel` or `OpenSSL 3.5` when `tpOpenSSL` is active) on port `8443` + HTTP/3 (UDP `8443`). Plaintext HTTP requests are rejected with `400 Bad Request`.
 *   **Persistent Connections (Keep-Alive):**
-    *   Full HTTP/1.1 Keep-Alive pipelining with zero-allocation buffer reuse.
+    *   HTTP/1.1 Keep-Alive with reusable pooled buffers.
     *   Configurable idle-timeout sweeper in a dedicated monitor thread.
+*   **Post-Quantum Cryptography (PQC) & Security Profiles (`GSecLib`):**
+    *   **TLS 1.3 Post-Quantum Signatures (FIPS 204):** Native support for **ML-DSA-44**, **ML-DSA-65**, and **ML-DSA-87** server and client certificates in `tpOpenSSL` (OpenSSL 3.5 on Windows and Linux), plus **ML-DSA-65** support in Windows 11 SChannel/CNG (`GSchannelTlsManager.pas` / `EnsureSchannelMlDsaCertificate`).
+    *   **Hybrid Post-Quantum Key Exchange (FIPS 203):** Support for `X25519MLKEM768` alongside `X25519` and `prime256v1`.
+    *   **Security Profiles & Policies:** Configurable `TSecurityProfile` (`spCompat`, `spModern`, `spStrict`) and `TSigAlgPolicy` (`saDefault`, `saMlDsa44`, `saMlDsa65`, `saMlDsa87`, `saRsaPss256`, `saEcdsaP256`, `saEd25519`), plus multi-certificate deployments (primary + secondary/tertiary certificates, e.g., ECDSA + ML-DSA-65), CRL, and OCSP stapling options.
 *   **Enterprise Security & Web Application Firewall (WAF):**
     *   **Mutual TLS (mTLS) & Zero-Trust Client Authentication:**
-        *   Full two-way cryptographic verification across both HTTPS (TCP: SChannel and OpenSSL 3.x) and HTTP/3 (QUIC / MsQuic).
-        *   Flexible enforcement policies: Required client certificate, optional client certificate, and disabled.
+        *   Full two-way cryptographic verification across HTTPS (TCP: SChannel and OpenSSL 3.5, including classical RSA/ECDSA and full **ML-DSA-44/65/87** PKI chains) and HTTP/3 (QUIC / MsQuic).
+        *   Flexible enforcement policies: disabled (`mtlsDisabled`), optional (`mtlsOptional`), and required (`mtlsRequired`), plus custom whitelist/revocation validation via `OnValidateClientCertificate`.
         *   Deep X.509 v3 client identity extraction: Common Name (CN), Subject, Issuer, Serial Number, validity dates, SHA-256 thumbprint, and Subject Alternative Names (SAN).
         *   Reverse-proxy identity propagation compatible with standard conventions (`X-Forwarded-Tls-Client-Cert-Info`).
-        *   **RFC Standards Compliance:**
+        *   **Standards Compliance:**
             *   **RFC 8446:** TLS 1.3 Mutual Authentication (§4.3.2 CertificateRequest, §4.4.2 Certificate, §4.4.3 CertificateVerify).
             *   **RFC 5246:** TLS 1.2 Client Certificate mutual exchange and validation (§7.4.4, §7.4.6).
             *   **RFC 9001:** QUIC TLS encapsulation and client authentication (§4.4 Client Authentication).
             *   **RFC 5280:** X.509 v3 certificate structure, Subject Alternative Names (SAN), and Client Authentication EKU (OID 1.3.6.1.5.5.7.3.2).
-    *   Built-in **JWT (JSON Web Token)** Manager with HMAC-SHA256 verification for Bearer-token protected routes.
-    *   Zero-day request sanitization: Protection against path traversal, HTTP Request Smuggling, header injection, and malformed chunk framing.
+            *   **FIPS 204 / FIPS 203:** ML-DSA-44/65/87 digital signatures and hybrid ML-KEM key exchange via OpenSSL 3.5.
+    *   **JWT (JSON Web Token) Manager (`src\GJWTManager.pas` + `GSecLib\GSec.Jwt.pas`):**
+        *   Symmetric HMAC (`HS256`, `HS384`, `HS512`), classical asymmetric (`ES256`, `EdDSA`, `RS256`), and post-quantum **`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`** (`EnableRfc9964Jwt`) signing and verification.
+        *   Built-in `jti` replay protection, token revocation store, rate limiting, and clock-skew validation.
+    *   Request sanitization & WAF: Protection against path traversal, HTTP Request Smuggling, header injection, and malformed chunk framing.
 *   **Advanced Content & Streaming:**
-    *   High-speed file streaming via IOCP chunking (`otWriteChunk`) for multi-gigabyte downloads.
+    *   High-speed file streaming via chunked I/O (`otWriteChunk`) for multi-gigabyte downloads.
     *   Asynchronous multipart form data uploads (`multipart/form-data`) with disk streaming.
-    *   **In-RAM HLS Live Broadcast Engine:** Native Delphi MPEG-TS parser and dynamic M3U8 generator (RFC 8216) with real-time PCR/PTS/DTS timeline rewriting and multi-client master synchronization.
+    *   **In-RAM HLS Live Broadcast Engine:** Native Delphi MPEG-TS parser and dynamic M3U8 generator (RFC 8216) with real-time PCR/PTS/DTS timeline rewriting and multi-client master synchronization (see `DEMO\09_MoveServer`).
 
 ---
 
@@ -45,50 +52,85 @@ It serves as a high-performance foundation for REST APIs, real-time WebSocket co
 
 ### Windows (Win64 / Delphi)
 *   **Architecture:** 64-bit only (Win64).
-*   **Delphi:** Version 10.4 Sydney, 11 Alexandria, 12 Athens (or newer) - 64-bit Windows compiler.
-*   **Operating System:** 64-bit Windows 10 / 11, Windows Server 2019 / 2022.
+*   **Delphi:** Version 10.4 Sydney, 11 Alexandria, 12 Athens (or newer) — 64-bit Windows compiler.
+*   **Operating System & SChannel (`tpSchannel`) Requirements:**
+    SChannel is built into Windows (there is no standalone installer); supported TLS features depend directly on the Windows build:
+    *   **TLS 1.2 (RSA / ECDSA, `SCH_CREDENTIALS` v5 / CNG):** 64-bit Windows 10, Windows Server 2019, or newer.
+    *   **TLS 1.3 (RSA / ECDSA) & HTTP/3 (`msquic.dll` SChannel):** 64-bit Windows 11 (Build 22000+), Windows Server 2022, or newer (Windows 10 does not support TLS 1.3 server-side in SChannel).
+    *   **Post-Quantum Cryptography (PQC) in [Windows Schannel](https://learn.microsoft.com/en-us/windows-server/security/tls/tls-ssl-schannel-ssp-overview) (TLS 1.3):** OS-level PQC support was introduced in updates for **Windows 11 (24H2, 25H2, 26H1, 26H2)** and **Windows Server 2025**:
+        *   **ML-DSA Certificate Authentication (`saMlDsa44`, `saMlDsa65`, `saMlDsa87` in `tpSchannel`, e.g. `MldsaHttpsServerScannal.exe`):** Explicitly supported by `GHttpsIOCPSvr` via CNG (`NCryptCreatePersistedKey('ML-DSA')`) and `SCH_CREDENTIALS` v5 with TLS 1.3 (`SP_PROT_TLS1_3_SERVER`); verified on **Windows 11 26H2, Build 26300.9974**.
+        *   **ML-KEM Key Exchange (Hybrid & Pure PQC) in `tpSchannel`:** Negotiated by Windows SChannel according to OS policy (`Enable-TlsEccCurve` / Group Policy; PQC groups such as `X25519_mlkem768` are disabled by default in Windows). For explicit server-side group/policy control (`CustomGroupsList`, `EnablePqcHybridKeyExchange`, full `spStrict`) or on older Windows 10/11/Server builds without OS-level PQC SChannel support, use **`tpOpenSSL` (OpenSSL 3.5)**.
 *   **Native 64-bit Binaries (Included / Self-Compiled):**
     *   `msquic.dll` (Microsoft MsQuic x64 with SChannel TLS support — used for HTTP/3 & WebTransport in default `tpSchannel` mode).
-    *   `msquicSSL.dll` (Microsoft MsQuic x64 built with OpenSSL 3.5 — used for HTTP/3 & WebTransport when `tpOpenSSL` is active, without SChannel).
+    *   `msquicSSL.dll` (Microsoft MsQuic x64 built with **OpenSSL 3.5** — used for HTTP/3 & WebTransport when `tpOpenSSL` is active, without SChannel).
     *   `ls-qpack.dll` (LiteSpeed QPACK x64 header compression — for HTTP/3 & WebTransport).
-    *   `libcrypto-3-x64.dll` & `libssl-3-x64.dll` (OpenSSL 3.5 x64 — optional, dynamically loaded when `TlsProvider = tpOpenSSL`, `-tls:tpOpenSSL`, or `GHTTPS_TLS_PROVIDER=tpOpenSSL` is selected).
+    *   `libcrypto-3-x64.dll` & `libssl-3-x64.dll` (**OpenSSL 3.5** x64 — optional, dynamically loaded when `TlsProvider = tpOpenSSL`, `-tls:tpOpenSSL`, `GHTTPS_TLS_PROVIDER=tpOpenSSL`, or `GSecLib` PQC/OpenSSL operations are used).
 
 ### Linux (x86_64 / Free Pascal Compiler)
 *   **Architecture:** 64-bit (`x86_64-linux`).
 *   **Compiler:** Free Pascal Compiler (`fpc`) **3.3.1** in Delphi mode (`-Mdelphi`).
 *   **Operating System:** Linux `x86_64` (tested on Ubuntu 24.04 LTS, WSL2, and Docker).
-*   **Native Shared Libraries (Self-Compiled via `LIB/build_libs_linux.sh` or provisioned via `LINUX/1_build_lib.ps1`):**
-    *   `libssl.so.3` & `libcrypto.so.3` (OpenSSL 3.x — required for HTTPS `tpOpenSSL` and `GTermBox` cryptography).
-    *   `libmsquic.so.2` (Microsoft MsQuic built with OpenSSL TLS — for HTTP/3 & WebTransport).
+*   **Native Shared Libraries (Provisioned via `LINUX/1_build_lib.ps1` / `LINUX/1_build_lib.sh` or `LIB/build_libs_linux.sh`):**
+    *   `libssl.so.3` & `libcrypto.so.3` (**OpenSSL 3.5** — required for HTTPS `tpOpenSSL`, ML-DSA/ML-KEM PQC, and `GTermBox` cryptography; installed into `/home/ghttps/openssl-3.5` by `LINUX/1_build_lib.sh`).
+    *   `libmsquic.so.2` (Microsoft MsQuic built with OpenSSL 3.5 TLS — for HTTP/3 & WebTransport).
     *   `libls-qpack.so` (LiteSpeed QPACK header compression — for HTTP/3 & WebTransport).
     *   `liburing.so.2` & `liburing-ffi.so` (`liburing-dev` — for the `io_uring` I/O backend; falls back automatically to `epoll` when unavailable).
-*   **Build & Certificate Tooling:** `gcc` / `g++`, `cmake`, `ninja-build`, `make`, `pkg-config`, `git`, and `openssl` CLI (used by `./gen_quic_cert.sh`, `./gen_w3c_wt_cert.sh`, `./gen_mtls_test_certs.sh`, and `./gen_quic_cert_mcp.sh`).
+*   **Build & Certificate Tooling:** `gcc` / `g++`, `cmake`, `ninja-build`, `make`, `pkg-config`, `git`, and **OpenSSL 3.5** CLI (used by `./gen_quic_cert.sh`, `./gen_w3c_wt_cert.sh`, `./gen_mtls_test_certs.sh`, `./gen_quic_cert_mcp.sh`, and ML-DSA mTLS tests).
 
 ---
 
-### Required Library Directories in Project Root
+### Library Directories in Project Root (Windows Delphi)
 
-The Windows Delphi projects (`.dproj`) and compilation search paths (`<DCC_UnitSearchPath>`) use the following library directories in the project root (on Linux FPC builds, built-in `GLogger` and FPC native/`cmem` memory management are used without requiring `FastMM5` or `QuickLogger`):
+By default, `src\GLogger.inc` uses the built-in zero-dependency **`GLOGGER_BACKEND_FAST`** engine (both on Windows Delphi and Linux FPC). The following third-party directories in the project root are used by Delphi `.dproj` search paths:
 
-*   **`[QuickLib]`** ([github.com/exilon/QuickLib](https://github.com/exilon/QuickLib)) — Core utilities, threading helpers, collections, and base types.
-*   **`[QuickLogger]`** ([github.com/exilon/QuickLogger](https://github.com/exilon/QuickLogger)) — High-performance asynchronous structured logging framework.
-*   **`[FastMM5]`** ([github.com/pleriche/FastMM5](https://github.com/pleriche/FastMM5)) — High-performance memory manager.
+*   **`FastMM5`** ([github.com/pleriche/FastMM5](https://github.com/pleriche/FastMM5)) — Memory manager and leak detector enabled in Delphi `Debug` builds (`{$IF DEFINED(DCC) AND DEFINED(DEBUG)}`). Not required on Linux FPC (`cmem` / FPC native memory manager is used).
+*   **`QuickLib`** ([github.com/exilon/QuickLib](https://github.com/exilon/QuickLib)) & **`QuickLogger`** ([github.com/exilon/QuickLogger](https://github.com/exilon/QuickLogger)) — **Optional** (Delphi only): only needed if you manually switch `src\GLogger.inc` from `GLOGGER_BACKEND_FAST` to `GLOGGER_BACKEND_QUICKLOGGER`.
+
+---
+
+## Repository Structure & Demos
+
+*   **Core Server & Libraries:**
+    *   `src\` — Core HTTP/1.1, HTTPS (`GSchannelTlsManager.pas`, `GOpenSslTlsEngine.pas`, `GLinuxTlsManager.pas`), WebSocket (`GWebSocket.pas`), JWT (`GJWTManager.pas`), WAF/CORS/IP security (`GIpSecurityAndCors.pas`), logging (`GLogger.pas`, `GLogger.inc`), and I/O workers (`GIocpWorkerEngine.pas`, `GLinuxWorkerEngine.pas`).
+    *   `Http3DelphiV3\` — HTTP/3, QPACK (`ls-qpack`), MsQuic bindings, and WebTransport (RFC 9220) implementation.
+    *   `GSecLib\` — Shared post-quantum & modern security library.
+    *   `PortableIO\` — Cross-platform async I/O abstraction (Windows IOCP/RIO/WSAPoll, Linux `epoll` / `io_uring`) with tests and benchmarks.
+    *   `GTermBox\` — Web-based terminal/admin application (`GTermBoxServer.dproj`, `ManageUsers.dproj`).
+*   **Standard Demos (`DEMO\`):**
+    *   `01_StaticAndSpaServer` — Static file & Single Page Application server.
+    *   `02_JwtSecurityWafServer` — JWT authentication & WAF security demo.
+    *   `03_HighSpeedFileStreamServer` — Chunked multi-gigabyte file streaming.
+    *   `04_WebSocketChatAndTelemetryServer` — Async WebSocket chat and telemetry.
+    *   `05_Http3QuicSpeedServer` — HTTP/3 over QUIC server.
+    *   `06_TriProtocolHybridServer` — Combined HTTP/1.1 + WebSocket + HTTP/3 server.
+    *   `08_MorseAudioServer` — Audio streaming demo.
+    *   `09_MoveServer` — In-RAM HLS live broadcast & WebTransport streaming server.
+    *   `10_mTLSAuthServerAndClient` — Mutual TLS server & client demo.
+    *   `11_mTLSAuthSimpleServerAndClient` — Minimal Mutual TLS server & client example.
+*   **Post-Quantum Demos (`DEMO2\`):**
+    *   `01_MldsaHttpsDemo` — TLS 1.3 + **ML-DSA-65** HTTPS demo: `MldsaHttpsServerSSL.dproj` (`tpOpenSSL`, OpenSSL 3.5), `MldsaHttpsServerScannal.dproj` (`tpSchannel`, Windows 11 CNG ML-DSA-65, default port `28444`), and `MldsaHttpsClient.dproj` (default port `28443`; pass `127.0.0.1 28444` to target the SChannel server).
+    *   `02_MldsaJwtDemo` — HTTPS (`tpOpenSSL`) server and client issuing and verifying **ML-DSA-65** JWT tokens (`MldsaJwtServer.dproj`, `MldsaJwtClient.dproj`).
+*   **Documentation (`HowTo\`):**
+    *   [HowTo_GLogger_Configuration_and_Switching_Logging.md](HowTo/HowTo_GLogger_Configuration_and_Switching_Logging.md) — Configuring, switching, and disabling `GLogger`.
+    *   [HowTo_HTTP_Server.md](HowTo/HowTo_HTTP_Server.md) — Building an HTTP-only server.
+    *   [HowTo_HTTPS_Server.md](HowTo/HowTo_HTTPS_Server.md) — Building an HTTPS / HTTP/3 server (SChannel & OpenSSL 3.5).
+    *   [HowTo_OpenSSL_Server_and_JWT_Authentication.md](HowTo/HowTo_OpenSSL_Server_and_JWT_Authentication.md) — OpenSSL 3.5 configuration and JWT authentication.
 
 ---
 
 ### Unified Logging (`GLogger`) — Switching & Adding Loggers
 
-All projects use `src\GLogger.pas` (`GLog` / `Logger`) configured via `src\GLogger.inc`.
+All projects use `src\GLogger.pas` (`GLog` / `Logger`) configured via `src\GLogger.inc` (see [HowTo_GLogger_Configuration_and_Switching_Logging.md](HowTo/HowTo_GLogger_Configuration_and_Switching_Logging.md) for full details).
 
 **1. Switching Logger in `src\GLogger.inc`:**
 
-Built-in async UTF-8 logger (default):
+Built-in async UTF-8 logger (default, zero external dependencies):
 ```pascal
 {$IFNDEF GLOGGER_OVERRIDE}
   {$DEFINE GLOGGER_BACKEND_FAST}
 {$ENDIF}
 ```
-`Quick.Logger` (or copy `src\GLoggerQUICKLOGGER.inc` to `src\GLogger.inc`):
+`Quick.Logger` (optional, Delphi only — or copy `src\GLoggerQUICKLOGGER.inc` to `src\GLogger.inc`):
 ```pascal
 {$IFNDEF GLOGGER_OVERRIDE}
   {$DEFINE GLOGGER_BACKEND_QUICKLOGGER}
@@ -100,14 +142,14 @@ Custom logger (`IGLogSink`):
   {$DEFINE GLOGGER_BACKEND_CUSTOM}
 {$ENDIF}
 ```
-Disabled logger:
+Disabled logger (compile-time NoOp):
 ```pascal
 {$IFNDEF GLOGGER_OVERRIDE}
   {$DEFINE GLOGGER_DISABLED}
 {$ENDIF}
 ```
 
-**2. Adding a Third-Party Logger (Method A — `IGLogSink`):**
+**2. Adding a Third-Party Logger (`IGLogSink`):**
 1.  Set `{$DEFINE GLOGGER_BACKEND_CUSTOM}` in `src\GLogger.inc`.
 2.  Implement `IGLogSink`:
     ```pascal
@@ -126,11 +168,11 @@ Disabled logger:
 
 ---
 
-## Native Dependencies: msquic.dll, msquicSSL.dll, ls-qpack.dll & OpenSSL 3.x
+## Native Dependencies: msquic.dll, msquicSSL.dll, ls-qpack.dll & OpenSSL 3.5
 
 HTTP/3 and WebTransport require `ls-qpack.dll` plus the MsQuic library matching your active TLS provider:
-- **`tpSchannel` (default):** uses `msquic.dll` (SChannel TLS) and certificates from the Windows Certificate Store (`LocalMachine\GHttpsIOCPSvr`).
-- **`tpOpenSSL` (optional):** uses `msquicSSL.dll`, `libcrypto-3-x64.dll`, and `libssl-3-x64.dll` placed alongside your compiled `.exe`, together with file-based PEM certificates (`certs\server.crt` and `certs\server.key`). Selection between `msquic.dll` and `msquicSSL.dll` is automatic in `Http3DelphiV3\Quic.Server.pas` (`TQuicServer.Start`).
+- **`tpSchannel` (default on Windows):** uses `msquic.dll` (SChannel TLS) and certificates from the Windows Certificate Store (`LocalMachine\GHttpsIOCPSvr`).
+- **`tpOpenSSL` (optional on Windows, always active on Linux):** uses `msquicSSL.dll`, `libcrypto-3-x64.dll`, and `libssl-3-x64.dll` (**OpenSSL 3.5**) placed alongside your compiled `.exe`, together with file-based PEM certificates (`certs\server.crt` and `certs\server.key`). Selection between `msquic.dll` and `msquicSSL.dll` is automatic in `Http3DelphiV3\Quic.Server.pas` (`TQuicServer.Start`).
 
 ### 1. `msquic.dll` (Microsoft MsQuic — SChannel Mode `tpSchannel`)
 High-performance IETF QUIC transport protocol implementation by Microsoft compiled with Windows SChannel (`-DQUIC_TLS_LIB=schannel`).
@@ -158,7 +200,7 @@ High-performance IETF QUIC transport protocol implementation by Microsoft compil
     *(Note: In `tpSchannel` mode, `Http3DelphiV3\MsQuic.Certificate.pas` loads credentials via `QUIC_CREDENTIAL_TYPE_CERTIFICATE_CONTEXT` from the Windows Certificate Store).*
 
 ### 1b. `msquicSSL.dll` (Microsoft MsQuic — OpenSSL 3.5 Mode `tpOpenSSL`)
-Dedicated OpenSSL-backed MsQuic binary (`-DQUIC_TLS_LIB=openssl`) used automatically when `tpOpenSSL` is active (`-tls:tpOpenSSL`, `GHTTPS_TLS_PROVIDER=tpOpenSSL`, or `Server.TlsProvider := tpOpenSSL`). It links dynamically against `libssl-3-x64.dll` and `libcrypto-3-x64.dll` and loads `certs\server.crt` / `certs\server.key` directly via `QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE` with zero SChannel or Windows Certificate Store usage.
+Dedicated OpenSSL 3.5-backed MsQuic binary (`-DQUIC_TLS_LIB=openssl`) used automatically when `tpOpenSSL` is active (`-tls:tpOpenSSL`, `GHTTPS_TLS_PROVIDER=tpOpenSSL`, or `Server.TlsProvider := tpOpenSSL`). It links dynamically against `libssl-3-x64.dll` and `libcrypto-3-x64.dll` and loads `certs\server.crt` / `certs\server.key` directly via `QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE` with zero SChannel or Windows Certificate Store usage.
 
 *   **Building `msquicSSL.dll` from Local Repository Sources (against OpenSSL 3.5 DLLs):**
     1. Build OpenSSL 3.5 (`libcrypto-3-x64.dll` & `libssl-3-x64.dll`) as shown in Section 3 below, and generate MSVC import libraries (`libcrypto.lib` and `libssl.lib`) from the DLL exports (`dumpbin /EXPORTS` + `lib /MACHINE:X64 /DEF:...`).
@@ -195,8 +237,8 @@ High-efficiency QPACK header compression (RFC 9204) for HTTP/3 streams.
     *Output binary:* `build\Release\ls-qpack.dll`  
     *(Note: The `-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=ON` flag is required on Windows so that CMake exports all C functions into the DLL without modifying source headers).*
 
-### 3. `libcrypto-3-x64.dll` & `libssl-3-x64.dll` (OpenSSL 3.5 — Optional `tpOpenSSL` TLS Engine)
-Self-compiled 64-bit OpenSSL 3.5 shared libraries used when `tpOpenSSL` is selected instead of the default Windows SChannel engine (`tpSchannel`). No external MSYS2/GCC runtime DLLs are required at runtime when built with `-static-libgcc` (`mingw64`) or MSVC `/MT`.
+### 3. `libcrypto-3-x64.dll` & `libssl-3-x64.dll` (OpenSSL 3.5 — `tpOpenSSL` & PQC Engine)
+Self-compiled 64-bit **OpenSSL 3.5** shared libraries used when `tpOpenSSL` is selected instead of the default Windows SChannel engine (`tpSchannel`), and required for ML-DSA / ML-KEM post-quantum operations. No external MSYS2/GCC runtime DLLs are required at runtime when built with `-static-libgcc` (`mingw64`) or MSVC `/MT`.
 
 *   **Method A — Building from Local Repository Sources via MSYS2 MinGW-w64 + NASM (Recommended):**  
     *Requirements:* MSYS2 (`mingw-w64-x86_64-gcc`, `make`, `perl`), NASM (`>= 2.15`).
@@ -225,32 +267,37 @@ Self-compiled 64-bit OpenSSL 3.5 shared libraries used when `tpOpenSSL` is selec
     ```
     *Output binaries:* `libcrypto-3-x64.dll` and `libssl-3-x64.dll` in the OpenSSL build root directory.
 
-*   **Activating OpenSSL at Runtime (`tpOpenSSL`):**
+*   **Activating OpenSSL 3.5 at Runtime (`tpOpenSSL`):**
     *   Programmatically before `Server.Start`: `Server.TlsProvider := tpOpenSSL;` (with explicit `Server.TlsCertFile` / `Server.TlsKeyFile` / `Server.TlsKeyPassword`, or automatic file-only discovery of `<ExeDir>\certs\server.crt` and `<ExeDir>\certs\server.key`). In `tpOpenSSL` mode, **Windows Certificate Stores and SChannel are never used** (HTTP/3 uses `msquicSSL.dll` with `QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE`).
     *   Via CLI switch (supported across all servers, demos, and tools in the repository): `-tls:tpOpenSSL` (or `--tls tpOpenSSL` / `--tpOpenSSL`), optionally paired with `--cert <path>` and `--key <path>`.
     *   Via environment variable: `set GHTTPS_TLS_PROVIDER=tpOpenSSL` (PowerShell: `$env:GHTTPS_TLS_PROVIDER="tpOpenSSL"`), and optionally `GHTTPS_TLS_CERT_FILE` / `GHTTPS_TLS_KEY_FILE`.
 
-### 4. Linux Shared Libraries (`libmsquic.so.2`, `libls-qpack.so`, `liburing.so.2` & OpenSSL 3.x)
-On Linux (`x86_64`), all TLS, HTTP/3, WebTransport, and `io_uring` dependencies use native ELF shared objects (`.so`). Always active TLS provider on Linux is `tpOpenSSL`.
+### 4. Linux Shared Libraries (`libmsquic.so.2`, `libls-qpack.so`, `liburing.so.2` & OpenSSL 3.5)
+On Linux (`x86_64`), all TLS, HTTP/3, WebTransport, and `io_uring` dependencies use native ELF shared objects (`.so`). The active TLS provider on Linux is always `tpOpenSSL` backed by **OpenSSL 3.5**.
 
-*   **Building All 4 Libraries from Source into `LIB/` (`LIB/build_libs_linux.sh`):**  
+*   **Automated Linux / WSL2 Provisioning (Recommended — `LINUX/1_build_lib.ps1` / `LINUX/1_build_lib.sh`):**  
+    Builds and verifies **OpenSSL 3.5** (installed under `/home/ghttps/openssl-3.5` with ML-DSA/ML-KEM PQC support), `libmsquic.so.2`, `libls-qpack.so`, and `liburing.so`:
+    ```powershell
+    .\LINUX\1_build_lib.ps1
+    .\LINUX\1_build_lib.ps1 -VerifyOnly
+    ```
+    Or directly inside Linux / WSL2:
+    ```bash
+    ./LINUX/1_build_lib.sh all
+    ./LINUX/1_build_lib.sh all --verify
+    ```
+*   **Standalone Source Build into `LIB/` (`LIB/build_libs_linux.sh`):**  
     *Requirements:* `gcc` / `g++`, `cmake`, `ninja-build`, `make`, `pkg-config`, `git`, `curl`, `ca-certificates`.
     ```bash
     cd LIB
     chmod +x build_libs_linux.sh
     ./build_libs_linux.sh all
     ```
-    *Output binaries in `LIB/`:* `libls-qpack.so`, `liburing.so` / `liburing.so.2`, `libmsquic.so` / `libmsquic.so.2`, `libssl.so.3`, `libcrypto.so.3`.
-*   **Automated WSL2 Provisioning (`LINUX/1_build_lib.ps1`):**  
-    Installs system OpenSSL 3 (`libssl3`, `libssl-dev`), `liburing` (`liburing-dev`, `liburing2`), and Microsoft `libmsquic` via `apt-get` + `ldconfig`, and compiles `libls-qpack.so` from source into `/home/ghttps/work/libs/`:
-    ```powershell
-    .\LINUX\1_build_lib.ps1
-    .\LINUX\1_build_lib.ps1 -VerifyOnly
-    ```
+    *Output binaries in `LIB/`:* `libls-qpack.so`, `liburing.so` / `liburing.so.2`, `libmsquic.so` / `libmsquic.so.2`, `libssl.so.3`, `libcrypto.so.3` (OpenSSL 3.5).
 
 ### Deployment Requirement
-*   **Windows:** `msquic.dll` (for `tpSchannel`) and `ls-qpack.dll` must be present in the same directory as the compiled server binary (e.g. `Win64\Debug\` or `Win64\Release\`). When using `tpOpenSSL`, also place the self-compiled `msquicSSL.dll`, `libcrypto-3-x64.dll`, and `libssl-3-x64.dll` in the executable directory and provide `certs\server.crt` + `certs\server.key` (or pass explicit `--cert` / `--key` paths).
-*   **Linux (`x86_64`):** Place `libmsquic.so.2`, `libls-qpack.so`, `libssl.so.3`, `libcrypto.so.3`, and `liburing.so.2` / `liburing-ffi.so` alongside the ELF binary (automatically copied by `LINUX/3_build_project.sh` and `build_*.sh` from `LIB/`, or available via `LD_LIBRARY_PATH` / system `ldconfig`), and ensure PEM certificates exist in `certs/server.crt` and `certs/server.key` with private key permissions `chmod 0600`.
+*   **Windows:** `msquic.dll` (for `tpSchannel`) and `ls-qpack.dll` must be present in the same directory as the compiled server binary (e.g. `Win64\Debug\` or `Win64\Release\`). When using `tpOpenSSL` or PQC/ML-DSA demos, also place `msquicSSL.dll`, `libcrypto-3-x64.dll`, and `libssl-3-x64.dll` (OpenSSL 3.5) in the executable directory and provide `certs\server.crt` + `certs\server.key` (or pass explicit `--cert` / `--key` paths).
+*   **Linux (`x86_64`):** Place `libmsquic.so.2`, `libls-qpack.so`, `libssl.so.3`, `libcrypto.so.3` (OpenSSL 3.5), and `liburing.so.2` / `liburing-ffi.so` alongside the ELF binary (automatically copied by `LINUX/3_build_project.sh` and `build_*.sh`, or available via `LD_LIBRARY_PATH` / `/home/ghttps/openssl-3.5/lib64`), and ensure PEM certificates exist in `certs/server.crt` and `certs/server.key` with private key permissions `chmod 0600`.
 
 ---
 
@@ -271,7 +318,7 @@ To generate a W3C-compliant certificate (and export `certs/server.crt` + `certs/
 # Windows SChannel (Run PowerShell as Administrator)
 .\gen_w3c_wt_cert.ps1
 
-# Windows OpenSSL file-only mode (exports server.crt / server.key to certs\ directories)
+# Windows OpenSSL 3.5 file-only mode (exports server.crt / server.key to certs\ directories)
 .\gen_w3c_wt_cert.ps1 -ServerIp 127.0.0.1 -TlsProvider tpOpenSSL
 ```
 ```bash
@@ -332,10 +379,29 @@ To remove generated test certificates from Windows Certificate Stores and/or cle
 
 ### 2. Build & Launch
 
-Open the server project in RAD Studio / Delphi:
-*   `GHttpsIOCPSvrWebTransport.dpr` — Complete multi-protocol server (HTTP/1.1, HTTPS, WebSocket, HTTP/3, WebTransport).
-*   `GHttpsIOCPSvrWebSocket.dpr` — HTTP/1.1, HTTPS, WebSocket, HTTP/3.
-*   `GHttpsIOCPSvr.dpr` — Core HTTP/1.1, HTTPS, HTTP/3.
+**Windows (RAD Studio / Delphi Win64):**
+Open a server project in RAD Studio / Delphi:
+*   `GHttpsIOCPSvrWebTransport.dproj` — Complete multi-protocol server (HTTP/1.1, HTTPS, WebSocket, HTTP/3, WebTransport).
+*   `GHttpsIOCPSvrWebSocket.dproj` — HTTP/1.1, HTTPS, WebSocket, HTTP/3.
+*   `GHttpsIOCPSvr.dproj` — Core HTTP/1.1, HTTPS, HTTP/3.
+
+Or build from the command line:
+```powershell
+.\RunBuild.exe -p GHttpsIOCPSvrWebTransport.dproj -c Debug -t Win64
+# or in RAD Studio Command Prompt:
+msbuild GHttpsIOCPSvrWebTransport.dproj /t:Build /p:Config=Release;Platform=Win64
+```
+
+**Linux / WSL2 (Free Pascal Compiler 3.3.1):**
+```powershell
+# From Windows PowerShell (WSL2 automated setup, libraries, and full build):
+.\LINUX\1_build_lib.ps1
+.\LINUX\2_build_all_app_test.ps1
+```
+```bash
+# Directly inside Linux / WSL2 (single project build):
+./LINUX/3_build_project.sh GHttpsIOCPSvrWebTransport Release
+```
 
 ---
 
@@ -357,8 +423,11 @@ GHttpsIOCPSvrWebTransport.exe -mode:dual -redirect
 # Maximum performance benchmark mode (Disable logging)
 GHttpsIOCPSvrWebTransport.exe -mode:dual -nolog
 
-# Use self-compiled OpenSSL 3.x engine (tpOpenSSL) instead of default SChannel (tpSchannel)
+# Use self-compiled OpenSSL 3.5 engine (tpOpenSSL) instead of default SChannel (tpSchannel)
 GHttpsIOCPSvrWebTransport.exe -mode:dual -tls:tpOpenSSL
+
+# Enable Mutual TLS (mTLS) with custom CA certificate bundle (disabled | optional | required)
+GHttpsIOCPSvrWebTransport.exe -mode:https -tls:tpOpenSSL -mtls:required -cacert:test_certs/ca.crt
 
 # Bind all listeners (or individual HTTP/HTTPS/HTTP3 listeners) to specific IPv4 addresses
 GHttpsIOCPSvrWebTransport.exe -mode:dual -bind:127.0.0.1
@@ -369,6 +438,9 @@ GHttpsIOCPSvrWebTransport.exe -mode:dual -daemon
 
 # Override Windows Certificate Store name or TLS certificate Subject name
 GHttpsIOCPSvrWebTransport.exe -mode:dual -certstore:GHttpsIOCPSvr -subject:localhost
+
+# Configure SNI, ALPN, allowed WebSocket/WebTransport origins, IP timeout, and startup retries
+GHttpsIOCPSvrWebTransport.exe -mode:https -sni:localhost -alpn:h3,http/1.1 -ws-origins:https://localhost:8443 -wt-origins:https://localhost:8443 -iptimeout:300 -retry:3
 
 # View CLI Help
 GHttpsIOCPSvrWebTransport.exe -help
@@ -515,7 +587,7 @@ end;
 
 ## Performance Benchmarks (`k6` / `xk6-http3`)
 
-Measured on Windows 11 
+Measured on Windows 11
 
 ### HTTP (Plaintext)
 
@@ -565,6 +637,6 @@ Measured on Windows 11
 
 ## License
 
-This project is licensed under the **MIT License**. See source headers for details.
+This project is licensed under the **MIT License**. See [LICENSE](LICENSE) and source headers for details.
 
 Copyright (c) 2026 GECKO-71.

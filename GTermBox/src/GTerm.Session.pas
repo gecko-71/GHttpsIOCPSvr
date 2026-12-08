@@ -23,6 +23,10 @@
 }
 unit GTerm.Session;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
 interface
 
 uses

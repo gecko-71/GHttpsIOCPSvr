@@ -23,6 +23,10 @@
 }
 unit GTerm.UserConfig;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
 interface
 
 uses
@@ -154,7 +158,7 @@ end;
 
 function TUserEntry.IsAdmin: Boolean;
 begin
-  Result := SameText(Trim(Role), 'admin');
+  Result := GSameTextASCII(Trim(Role), 'admin');
 end;
 
 function TUserEntry.CanUpload: Boolean;
@@ -253,7 +257,7 @@ begin
 {$ENDIF}
   Result := '';
   for I := 0 to High(SaltBytes) do
-    Result := Result + IntToHex(SaltBytes[I], 2).ToLower;
+    Result := Result + GLowerCaseASCII(string(IntToHex(SaltBytes[I], 2)));
 end;
 
 class function TGTermUserConfig.DerivePBKDF2(const APassword, ASalt: string; const AIterations: UInt64): string;
@@ -267,8 +271,8 @@ var
   I: Integer;
 begin
   Result := '';
-  PassBytes := TEncoding.UTF8.GetBytes(APassword);
-  SaltBytes := TEncoding.UTF8.GetBytes(ASalt);
+  PassBytes := TEncoding.UTF8.GetBytes({$IFDEF FPC}UnicodeString(APassword){$ELSE}APassword{$ENDIF});
+  SaltBytes := TEncoding.UTF8.GetBytes({$IFDEF FPC}UnicodeString(ASalt){$ELSE}ASalt{$ENDIF});
   FillChar(DerivedBytes[0], Length(DerivedBytes), 0);
 {$IFDEF MSWINDOWS}
   if BCryptOpenAlgorithmProvider(hAlg, BCRYPT_SHA256_ALGORITHM, nil, BCRYPT_ALG_HANDLE_HMAC_FLAG) = 0 then
@@ -283,7 +287,7 @@ begin
       if BCryptDeriveKeyPBKDF2(hAlg, pPass, Length(PassBytes), pSalt, Length(SaltBytes), AIterations, @DerivedBytes[0], Length(DerivedBytes), 0) = 0 then
       begin
         for I := 0 to High(DerivedBytes) do
-          Result := Result + IntToHex(DerivedBytes[I], 2).ToLower;
+          Result := Result + GLowerCaseASCII(string(IntToHex(DerivedBytes[I], 2)));
       end;
     finally
       BCryptCloseAlgorithmProvider(hAlg, 0);
@@ -295,7 +299,7 @@ begin
     if PKCS5_PBKDF2_HMAC(PAnsiChar(@PassBytes[0]), Length(PassBytes), @SaltBytes[0], Length(SaltBytes), AIterations, EVP_sha256, 32, @DerivedBytes[0]) <> 0 then
     begin
       for I := 0 to High(DerivedBytes) do
-        Result := Result + IntToHex(DerivedBytes[I], 2).ToLower;
+        Result := Result + GLowerCaseASCII(string(IntToHex(DerivedBytes[I], 2)));
     end;
   end;
 {$ENDIF}
@@ -373,7 +377,7 @@ begin
 
     with TStringList.Create do
     try
-      Text := Root.Format(2);
+      Text := {$IFDEF FPC}AnsiString(UTF8Encode(Root.Format(2))){$ELSE}Root.Format(2){$ENDIF};
 {$IFDEF FPC}
       EncNoBom := TEncoding.UTF8;
 {$ELSE}
@@ -384,7 +388,7 @@ begin
         for Retry := 1 to 5 do
         begin
           try
-            SaveToFile(APath, EncNoBom);
+            SaveToFile({$IFDEF FPC}AnsiString(UTF8Encode(APath)){$ELSE}APath{$ENDIF}, EncNoBom);
             Saved := True;
             Break;
           except
@@ -667,25 +671,6 @@ begin
     end;
   finally
     FLock.Leave;
-  end;
-
-  if not Found and (FConfigPath <> '') then
-  begin
-    LoadFromFile(FConfigPath);
-    FLock.Enter;
-    try
-      for I := 0 to High(FUsers) do
-      begin
-        if SameText(FUsers[I].Username, AUsername) then
-        begin
-          TargetUser := FUsers[I];
-          Found := True;
-          Break;
-        end;
-      end;
-    finally
-      FLock.Leave;
-    end;
   end;
 
   if not Found then

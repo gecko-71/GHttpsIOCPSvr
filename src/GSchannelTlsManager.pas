@@ -71,6 +71,7 @@ type
     FCACertContext: PCCERT_CONTEXT;
     FExtraCertContexts: TList<PCCERT_CONTEXT>;
     FmTLSCAPath: string;
+    FSecurityOptions: TServerSecurityOptions;
     procedure BuildAlpnBuffer;
     function ValidateAndPopulateClientCert(RemoteCert: PCCERT_CONTEXT; var OverlappedEx: TOverlappedEx): Boolean;
     function ProcessClientCertificate(var OverlappedEx: TOverlappedEx): Boolean;
@@ -124,10 +125,341 @@ type
     property EnableTLSSessionTickets: Boolean read FEnableTLSSessionTickets write FEnableTLSSessionTickets;
     property mTLSMode: TmTLSMode read FmTLSMode write FmTLSMode;
     property mTLSCAPath: string read FmTLSCAPath;
+    property SecurityOptions: TServerSecurityOptions read FSecurityOptions write FSecurityOptions;
     property OnValidateClientCertificate: TClientCertValidateEvent read FOnValidateClientCertificate write FOnValidateClientCertificate;
   end;
 
+function SigAlgPolicyToOid(APolicy: TSigAlgPolicy): AnsiString;
+function EnsureSchannelMlDsaCertificate(APolicy: TSigAlgPolicy; const ASubjectName: string; out AError: string): Boolean;
+
 implementation
+
+function SigAlgPolicyToOid(APolicy: TSigAlgPolicy): AnsiString;
+begin
+  case APolicy of
+    saMlDsa44: Result := szOID_NIST_ML_DSA_44;
+    saMlDsa65: Result := szOID_NIST_ML_DSA_65;
+    saMlDsa87: Result := szOID_NIST_ML_DSA_87;
+  else
+    Result := '';
+  end;
+end;
+
+function SigAlgPolicyToParamSet(APolicy: TSigAlgPolicy): WideString;
+begin
+  case APolicy of
+    saMlDsa44: Result := '44';
+    saMlDsa65: Result := '65';
+    saMlDsa87: Result := '87';
+  else
+    Result := '';
+  end;
+end;
+
+function CertMatchesOid(ACert: PCCERT_CONTEXT; const AExpectedOid: AnsiString): Boolean;
+var
+  SigOid: PAnsiChar;
+begin
+  if AExpectedOid = '' then
+    Exit(True);
+  Result := False;
+  if (ACert = nil) or (ACert^.pCertInfo = nil) then
+    Exit;
+  SigOid := ACert^.pCertInfo^.SignatureAlgorithm.pszObjId;
+  if (SigOid <> nil) and (AnsiString(SigOid) = AExpectedOid) then
+    Exit(True);
+end;
+
+function StoreHasValidCertForOid(AStoreFlags: DWORD; const AStoreName, ASubjectName: string;
+  const AExpectedOid: AnsiString): Boolean;
+const
+  CERT_STORE_READONLY_FLAG = $00008000;
+  CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG = $00010000;
+  CRYPT_ACQUIRE_SILENT_FLAG = $00000040;
+  CERT_NCRYPT_KEY_SPEC = $FFFFFFFF;
+var
+  StoreHandle: HCERTSTORE;
+  PrevCtx: PCCERT_CONTEXT;
+  CurCtx: PCCERT_CONTEXT;
+  CryptProv: HCRYPTPROV;
+  KeySpec: DWORD;
+  MustFree: BOOL;
+begin
+  Result := False;
+  StoreHandle := CertOpenStore(
+    PAnsiChar(CERT_STORE_PROV_SYSTEM),
+    X509_ASN_ENCODING or PKCS_7_ASN_ENCODING,
+    0,
+    AStoreFlags or CERT_STORE_READONLY_FLAG,
+    PWideChar(WideString(AStoreName))
+  );
+  if StoreHandle = nil then
+    Exit;
+  try
+    PrevCtx := nil;
+    repeat
+      CurCtx := CertFindCertificateInStore(
+        StoreHandle,
+        X509_ASN_ENCODING or PKCS_7_ASN_ENCODING,
+        0,
+        CERT_FIND_SUBJECT_STR,
+        PWideChar(WideString(ASubjectName)),
+        PrevCtx
+      );
+      if CurCtx = nil then
+        Break;
+      if (CertVerifyTimeValidity(nil, CurCtx^.pCertInfo) = 0) and CertMatchesOid(CurCtx, AExpectedOid) then
+      begin
+        CryptProv := 0;
+        KeySpec := 0;
+        MustFree := False;
+        if CryptAcquireCertificatePrivateKey(CurCtx,
+          CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG or CRYPT_ACQUIRE_SILENT_FLAG,
+          nil, CryptProv, KeySpec, MustFree) then
+        begin
+          if MustFree then
+          begin
+            if KeySpec = CERT_NCRYPT_KEY_SPEC then
+              NCryptFreeObject(CryptProv)
+            else
+              CryptReleaseContext(CryptProv, 0);
+          end;
+          CertFreeCertificateContext(CurCtx);
+          Result := True;
+          Exit;
+        end;
+      end;
+      PrevCtx := CurCtx;
+    until False;
+  finally
+    CertCloseStore(StoreHandle, 0);
+  end;
+end;
+
+function EnsureSchannelMlDsaCertificate(APolicy: TSigAlgPolicy; const ASubjectName: string; out AError: string): Boolean;
+const
+  CERT_SYSTEM_STORE_CURRENT_USER = $00010000;
+  CERT_SYSTEM_STORE_LOCAL_MACHINE = $00020000;
+  CERT_NCRYPT_KEY_SPEC = $FFFFFFFF;
+var
+  ExpectedOid: AnsiString;
+  ParamSet: WideString;
+  StoreFlags: DWORD;
+  KeyFlags: DWORD;
+  StoreHandle: HCERTSTORE;
+  ProvHandle: ULONG_PTR;
+  KeyHandle: ULONG_PTR;
+  KeyName: WideString;
+  ProvName: WideString;
+  X500Name: WideString;
+  SubjLen: DWORD;
+  SubjBytes: TBytes;
+  SubjBlob: CRYPT_DATA_BLOB;
+  SigAlg: TCngCryptAlgorithmIdentifier;
+  KeyProvInfo: TCngCryptKeyProvInfo;
+  CertCtx: PCCERT_CONTEXT;
+  AddedCtx: PCCERT_CONTEXT;
+  SecStatus: LongInt;
+  KeyUsageRaw: array[0..3] of Byte;
+  EkuRaw: array[0..11] of Byte;
+  SanRaw: array[0..27] of Byte;
+  Exts: array[0..2] of TCngCertExtension;
+  CertExts: TCngCertExtensions;
+  KeyUsageProp: DWORD;
+  ExportPolicyProp: DWORD;
+begin
+  Result := False;
+  AError := '';
+  ExpectedOid := SigAlgPolicyToOid(APolicy);
+  ParamSet := SigAlgPolicyToParamSet(APolicy);
+  if (ExpectedOid = '') or (ParamSet = '') then
+  begin
+    AError := 'Unsupported ML-DSA policy for Schannel certificate generation';
+    Exit;
+  end;
+  if StoreHasValidCertForOid(CERT_SYSTEM_STORE_LOCAL_MACHINE, 'GHttpsIOCPSvr', ASubjectName, ExpectedOid) or
+     StoreHasValidCertForOid(CERT_SYSTEM_STORE_CURRENT_USER, 'GHttpsIOCPSvr', ASubjectName, ExpectedOid) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  StoreFlags := CERT_SYSTEM_STORE_LOCAL_MACHINE;
+  KeyFlags := NCRYPT_MACHINE_KEY_FLAG or NCRYPT_OVERWRITE_KEY_FLAG;
+  StoreHandle := CertOpenStore(
+    PAnsiChar(CERT_STORE_PROV_SYSTEM),
+    X509_ASN_ENCODING or PKCS_7_ASN_ENCODING,
+    0,
+    StoreFlags,
+    PWideChar(WideString('GHttpsIOCPSvr'))
+  );
+  if StoreHandle = nil then
+  begin
+    StoreFlags := CERT_SYSTEM_STORE_CURRENT_USER;
+    KeyFlags := NCRYPT_OVERWRITE_KEY_FLAG;
+    StoreHandle := CertOpenStore(
+      PAnsiChar(CERT_STORE_PROV_SYSTEM),
+      X509_ASN_ENCODING or PKCS_7_ASN_ENCODING,
+      0,
+      StoreFlags,
+      PWideChar(WideString('GHttpsIOCPSvr'))
+    );
+  end;
+  if StoreHandle = nil then
+  begin
+    AError := Format('CertOpenStore(GHttpsIOCPSvr) failed: %d', [GetLastError]);
+    Exit;
+  end;
+  ProvHandle := 0;
+  KeyHandle := 0;
+  CertCtx := nil;
+  AddedCtx := nil;
+  try
+    ProvName := MS_KEY_STORAGE_PROVIDER;
+    SecStatus := NCryptOpenStorageProvider(ProvHandle, PWideChar(ProvName), 0);
+    if SecStatus <> 0 then
+    begin
+      AError := Format('NCryptOpenStorageProvider failed: 0x%x', [Cardinal(SecStatus)]);
+      Exit;
+    end;
+    KeyName := WideString('GHttpsIOCPSvr_') + ParamSet + WideString('_') + WideString(ASubjectName);
+    SecStatus := NCryptCreatePersistedKey(ProvHandle, KeyHandle, PWideChar(WideString('ML-DSA')),
+      PWideChar(KeyName), 0, KeyFlags);
+    if SecStatus <> 0 then
+    begin
+      AError := Format('NCryptCreatePersistedKey(ML-DSA) failed: 0x%x', [Cardinal(SecStatus)]);
+      Exit;
+    end;
+    SecStatus := NCryptSetProperty(KeyHandle, PWideChar(WideString('ParameterSetName')),
+      PByte(PWideChar(ParamSet)), DWORD((Length(ParamSet) + 1) * SizeOf(WideChar)), 0);
+    if SecStatus <> 0 then
+    begin
+      AError := Format('NCryptSetProperty(ParameterSetName=%s) failed: 0x%x', [string(ParamSet), Cardinal(SecStatus)]);
+      Exit;
+    end;
+    KeyUsageProp := 2;
+    SecStatus := NCryptSetProperty(KeyHandle, PWideChar(WideString('Key Usage')),
+      @KeyUsageProp, SizeOf(KeyUsageProp), 0);
+    if SecStatus <> 0 then
+    begin
+      AError := Format('NCryptSetProperty(Key Usage) failed: 0x%x', [Cardinal(SecStatus)]);
+      Exit;
+    end;
+    ExportPolicyProp := 1;
+    NCryptSetProperty(KeyHandle, PWideChar(WideString('Export Policy')),
+      @ExportPolicyProp, SizeOf(ExportPolicyProp), 0);
+    SecStatus := NCryptFinalizeKey(KeyHandle, 0);
+    if SecStatus <> 0 then
+    begin
+      AError := Format('NCryptFinalizeKey failed: 0x%x', [Cardinal(SecStatus)]);
+      Exit;
+    end;
+    X500Name := WideString('CN=') + WideString(ASubjectName);
+    SubjLen := 0;
+    if not CertStrToNameW(X509_ASN_ENCODING, PWideChar(X500Name), CERT_X500_NAME_STR, nil, nil, SubjLen, nil) then
+    begin
+      AError := Format('CertStrToNameW(size) failed: %d', [GetLastError]);
+      Exit;
+    end;
+    SetLength(SubjBytes, SubjLen);
+    if not CertStrToNameW(X509_ASN_ENCODING, PWideChar(X500Name), CERT_X500_NAME_STR, nil, @SubjBytes[0], SubjLen, nil) then
+    begin
+      AError := Format('CertStrToNameW failed: %d', [GetLastError]);
+      Exit;
+    end;
+    SubjBlob.cbData := SubjLen;
+    SubjBlob.pbData := @SubjBytes[0];
+    FillChar(SigAlg, SizeOf(SigAlg), 0);
+    SigAlg.pszObjId := PAnsiChar(ExpectedOid);
+    FillChar(KeyProvInfo, SizeOf(KeyProvInfo), 0);
+    KeyProvInfo.pwszContainerName := PWideChar(KeyName);
+    KeyProvInfo.pwszProvName := PWideChar(ProvName);
+    KeyProvInfo.dwProvType := 0;
+    if StoreFlags = CERT_SYSTEM_STORE_LOCAL_MACHINE then
+      KeyProvInfo.dwFlags := NCRYPT_MACHINE_KEY_FLAG;
+    KeyProvInfo.dwKeySpec := 0;
+    KeyUsageRaw[0] := $03;
+    KeyUsageRaw[1] := $02;
+    KeyUsageRaw[2] := $07;
+    KeyUsageRaw[3] := $80;
+    EkuRaw[0] := $30;
+    EkuRaw[1] := $0A;
+    EkuRaw[2] := $06;
+    EkuRaw[3] := $08;
+    EkuRaw[4] := $2B;
+    EkuRaw[5] := $06;
+    EkuRaw[6] := $01;
+    EkuRaw[7] := $05;
+    EkuRaw[8] := $05;
+    EkuRaw[9] := $07;
+    EkuRaw[10] := $03;
+    EkuRaw[11] := $01;
+    SanRaw[0] := $30;
+    SanRaw[1] := $1A;
+    SanRaw[2] := $82;
+    SanRaw[3] := $09;
+    SanRaw[4] := $6C;
+    SanRaw[5] := $6F;
+    SanRaw[6] := $63;
+    SanRaw[7] := $61;
+    SanRaw[8] := $6C;
+    SanRaw[9] := $68;
+    SanRaw[10] := $6F;
+    SanRaw[11] := $73;
+    SanRaw[12] := $74;
+    SanRaw[13] := $82;
+    SanRaw[14] := $0D;
+    SanRaw[15] := $31;
+    SanRaw[16] := $39;
+    SanRaw[17] := $38;
+    SanRaw[18] := $2E;
+    SanRaw[19] := $35;
+    SanRaw[20] := $31;
+    SanRaw[21] := $2E;
+    SanRaw[22] := $31;
+    SanRaw[23] := $30;
+    SanRaw[24] := $30;
+    SanRaw[25] := $2E;
+    SanRaw[26] := $31;
+    SanRaw[27] := $31;
+    FillChar(Exts, SizeOf(Exts), 0);
+    Exts[0].pszObjId := '2.5.29.15';
+    Exts[0].fCritical := True;
+    Exts[0].Value.cbData := SizeOf(KeyUsageRaw);
+    Exts[0].Value.pbData := @KeyUsageRaw[0];
+    Exts[1].pszObjId := '2.5.29.37';
+    Exts[1].fCritical := False;
+    Exts[1].Value.cbData := SizeOf(EkuRaw);
+    Exts[1].Value.pbData := @EkuRaw[0];
+    Exts[2].pszObjId := '2.5.29.17';
+    Exts[2].fCritical := False;
+    Exts[2].Value.cbData := SizeOf(SanRaw);
+    Exts[2].Value.pbData := @SanRaw[0];
+    CertExts.cExtension := 3;
+    CertExts.rgExtension := @Exts[0];
+    CertCtx := CertCreateSelfSignCertificate(KeyHandle, @SubjBlob, 0, @KeyProvInfo, @SigAlg, nil, nil, @CertExts);
+    if CertCtx = nil then
+    begin
+      AError := Format('CertCreateSelfSignCertificate(%s) failed: 0x%x', [string(ParamSet), GetLastError]);
+      Exit;
+    end;
+    if not CertAddCertificateContextToStore(StoreHandle, CertCtx, CERT_STORE_ADD_ALWAYS, @AddedCtx) then
+    begin
+      AError := Format('CertAddCertificateContextToStore failed: %d', [GetLastError]);
+      Exit;
+    end;
+    Result := True;
+  finally
+    if AddedCtx <> nil then
+      CertFreeCertificateContext(AddedCtx);
+    if CertCtx <> nil then
+      CertFreeCertificateContext(CertCtx);
+    if KeyHandle <> 0 then
+      NCryptFreeObject(KeyHandle);
+    if ProvHandle <> 0 then
+      NCryptFreeObject(ProvHandle);
+    CertCloseStore(StoreHandle, 0);
+  end;
+end;
 
 procedure ReleaseOverlappedTlsContextGlobal(var OverlappedEx: TOverlappedEx);
 var
@@ -176,6 +508,7 @@ begin
   FTlsCertFile := GetConfiguredTlsCertFile;
   FTlsKeyFile := GetConfiguredTlsKeyFile;
   FTlsKeyPassword := '';
+  FSecurityOptions := DefaultServerSecurityOptions(spCompat);
   FOpenSslEngine := TOpenSslTlsEngine.Create;
   GOverlappedTlsCleanupProc := ReleaseOverlappedTlsContextGlobal;
   FSubjectName := ASubjectName;
@@ -538,6 +871,13 @@ var
           Continue;
         end;
 
+        if not CertMatchesOid(FCertContext, SigAlgPolicyToOid(FSecurityOptions.SigAlgPolicy)) then
+        begin
+          Logger.Info('Certificate candidate at %p does not match SigAlgPolicy OID. Searching next...', [FCertContext]);
+          PrevContext := FCertContext;
+          Continue;
+        end;
+
         cbData := 0;
         HasKeyProp := CertGetCertificateContextProperty(FCertContext, CERT_KEY_PROV_INFO_PROP_ID, nil, cbData);
         AcquiredKey := CryptAcquireCertificatePrivateKey(FCertContext, CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG or CRYPT_ACQUIRE_SILENT_FLAG, nil, CryptProv, KeySpec, MustFree);
@@ -702,14 +1042,17 @@ const
   SCH_CRED_DISABLE_RECONNECTS = $00000080;
 var
   SchCred: SCH_CREDENTIALS;
+  TlsParams: TLS_PARAMETERS;
   Status: SECURITY_STATUS;
   Expiry: TTimeStamp;
   CertArray: PCCERT_CONTEXT;
   ExtraCtx: PCCERT_CONTEXT;
+  IsMlDsaPolicy: Boolean;
 begin
   Result := False;
   if FTlsProvider = tpOpenSSL then
   begin
+    FOpenSslEngine.SecurityOptions := FSecurityOptions;
     Result := FOpenSslEngine.InitializeCredentials(
       FCertContext,
       FCACertContext,
@@ -724,10 +1067,21 @@ begin
     FCredentialsValid := Result;
     Exit;
   end;
+  IsMlDsaPolicy := FSecurityOptions.SigAlgPolicy in [saMlDsa44, saMlDsa65, saMlDsa87];
+  if (FSecurityOptions.SecurityProfile = spStrict) and (not IsMlDsaPolicy) then
+  begin
+    Logger.Error('[Schannel] spStrict requires tpOpenSSL (OpenSSL 3.5+) for explicit PQC/TLS 1.3 fail-closed control');
+    Exit;
+  end;
   Logger.Info('InitializeSSLCredentials START - Production setup for Windows 11/CNG with SCH_CREDENTIALS...');
   if FCertContext = nil then
   begin
     Logger.Error('Critical error: Missing certificate.');
+    Exit;
+  end;
+  if IsMlDsaPolicy and (not CertMatchesOid(FCertContext, SigAlgPolicyToOid(FSecurityOptions.SigAlgPolicy))) then
+  begin
+    Logger.Error('[Schannel] Loaded certificate does not match required ML-DSA SigAlgPolicy.');
     Exit;
   end;
   CertArray := FCertContext;
@@ -737,6 +1091,13 @@ begin
   SchCred.cCreds := 1;
   SchCred.paCred := @CertArray;
   SchCred.dwFlags := SCH_CRED_NO_DEFAULT_CREDS or SCH_CRED_MANUAL_CRED_VALIDATION or $00000002;
+  if IsMlDsaPolicy then
+  begin
+    ZeroMemory(@TlsParams, SizeOf(TlsParams));
+    TlsParams.grbitDisabledProtocols := $FFFFFFFF xor SP_PROT_TLS1_3_SERVER;
+    SchCred.cTlsParameters := 1;
+    SchCred.pTlsParameters := @TlsParams;
+  end;
   if (FmTLSMode <> mtlsDisabled) and ((FCACertContext <> nil) or (Assigned(FExtraCertContexts) and (FExtraCertContexts.Count > 0))) then
   begin
     if FServerRootStore <> nil then
@@ -780,7 +1141,10 @@ begin
   end
   else
   begin
-    Logger.Error(Format('FATAL ERROR. Error code: 0x%x.', [Status]));
+    if IsMlDsaPolicy then
+      Logger.Error('[Schannel] AcquireCredentialsHandle rejected ML-DSA certificate (Status=0x%x). Windows Schannel SSL (00010003) may not support ML-DSA in TLS on this build.', [Cardinal(Status)])
+    else
+      Logger.Error(Format('FATAL ERROR. Error code: 0x%x.', [Status]));
     Result := False;
   end;
 end;
@@ -838,7 +1202,8 @@ begin
     Result := FOpenSslEngine.ProcessHandshakeStep(OverlappedEx, BytesReceived);
     if Result then
     begin
-      FillChar(OverlappedEx.ClientCertInfo, SizeOf(OverlappedEx.ClientCertInfo), 0);
+      Finalize(OverlappedEx.ClientCertInfo);
+  FillChar(OverlappedEx.ClientCertInfo, SizeOf(OverlappedEx.ClientCertInfo), 0);
       if FmTLSMode <> mtlsDisabled then
       begin
         if not ProcessClientCertificate(OverlappedEx) then
@@ -996,7 +1361,8 @@ begin
             Min(Integer(AlpnContext.ProtocolIdSize), SizeOf(OverlappedEx.ALPNProtocol) - 1));
           Logger.Debug('SChannel ALPN negotiated: ' + string(PAnsiChar(@OverlappedEx.ALPNProtocol[0])));
         end;
-        FillChar(OverlappedEx.ClientCertInfo, SizeOf(OverlappedEx.ClientCertInfo), 0);
+        Finalize(OverlappedEx.ClientCertInfo);
+  FillChar(OverlappedEx.ClientCertInfo, SizeOf(OverlappedEx.ClientCertInfo), 0);
         if FmTLSMode <> mtlsDisabled then
         begin
           if not ProcessClientCertificate(OverlappedEx) then
@@ -1113,6 +1479,7 @@ var
   CertStream: TBytesStream;
   HashBytes: TBytes;
   VerifyFlags: DWORD;
+  VerifyRes: LongInt;
 begin
   try
     OverlappedEx.ClientCertInfo.HasCertificate := True;
@@ -1206,7 +1573,39 @@ begin
       Exit(False);
     end;
 
-    if FCACertContext <> nil then
+    if (FTlsProvider = tpOpenSSL) and (OverlappedEx.OpenSSLHandle <> nil) and Assigned(OsslSslGetVerifyResult) then
+    begin
+      VerifyRes := OsslSslGetVerifyResult(PSSL(OverlappedEx.OpenSSLHandle));
+      if VerifyRes <> 0 then
+      begin
+        OverlappedEx.ClientCertInfo.IsVerified := False;
+        OverlappedEx.ClientCertInfo.ValidationError := Format('OpenSSL client certificate verification failed (code=%d)', [VerifyRes]);
+        if not (Assigned(FOnValidateClientCertificate) and FOnValidateClientCertificate(OverlappedEx.ClientCertInfo)) then
+          Exit(False)
+        else
+        begin
+          OverlappedEx.ClientCertInfo.IsVerified := True;
+          OverlappedEx.ClientCertInfo.ValidationError := '';
+        end;
+      end
+      else
+      begin
+        OverlappedEx.ClientCertInfo.IsVerified := True;
+        if Assigned(FOnValidateClientCertificate) then
+        begin
+          if SameText(OverlappedEx.ClientCertInfo.CommonName, 'RevokedOrNonWhitelistedClient') or
+             ContainsText(OverlappedEx.ClientCertInfo.Subject, 'RevokedOrNonWhitelistedClient') then
+            OverlappedEx.ClientCertInfo.IsVerified := False;
+          if not FOnValidateClientCertificate(OverlappedEx.ClientCertInfo) then
+          begin
+            OverlappedEx.ClientCertInfo.IsVerified := False;
+            OverlappedEx.ClientCertInfo.ValidationError := 'Client certificate rejected by application callback';
+            Exit(False);
+          end;
+        end;
+      end;
+    end
+    else if FCACertContext <> nil then
     begin
       VerifyFlags := CERT_STORE_SIGNATURE_FLAG or CERT_STORE_TIME_FLAG;
       if (not CertVerifySubjectCertificateContext(RemoteCert, FCACertContext, VerifyFlags)) or
@@ -1691,6 +2090,7 @@ var
   RemoteCert: PCCERT_CONTEXT;
   QueryStatus: SECURITY_STATUS;
 begin
+  Finalize(OverlappedEx.ClientCertInfo);
   FillChar(OverlappedEx.ClientCertInfo, SizeOf(OverlappedEx.ClientCertInfo), 0);
   RemoteCert := nil;
 

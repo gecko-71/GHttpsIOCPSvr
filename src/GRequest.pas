@@ -142,6 +142,7 @@ type
     FDecompressedBodyStream: TMemoryStream;
     FState: TRequestState;
     FErrorParsing: Boolean;
+    FIsHeaderTooLarge: Boolean;
     FErrorMessage: string;
     FSecurityThreats: TArray<TSecurityThreat>;
     FHeaders: THttpHeaders;
@@ -238,6 +239,7 @@ type
     property RemoteAddr: {$IFDEF MSWINDOWS}TSockAddrIn{$ELSE}TGSockAddrIn{$ENDIF} read FRemoteAddr;
     property State: TRequestState read FState;
     property ErrorParsing: Boolean read FErrorParsing;
+    property IsHeaderTooLarge: Boolean read FIsHeaderTooLarge;
     property ErrorMessage: string read FErrorMessage;
     property SecurityThreats: TArray<TSecurityThreat> read FSecurityThreats;
     property Headers: THttpHeaders read FHeaders;
@@ -419,6 +421,7 @@ begin
       FDecompressedBodyStream.Clear;
       FDecompressedBodyStream.Size := 0;
     end;
+    Finalize(FClientCertInfo);
     FillChar(FClientCertInfo, SizeOf(FClientCertInfo), 0);
     if Assigned(FHeaders) then
        FHeaders.Clear;
@@ -431,6 +434,7 @@ begin
     FState := rsWaitingHeaders;
     FHeadersSize := 0;
     FErrorParsing := False;
+    FIsHeaderTooLarge := False;
     FErrorMessage := '';
     if Length(FSecurityThreats) > 0 then
       SetLength(FSecurityThreats, 0);
@@ -564,6 +568,7 @@ begin
             begin
               if FHeadersEndPos > FMaxHeaderSize then
               begin
+                FIsHeaderTooLarge := True;
                 SetError(Format('Headers size exceeds maximum limit (%d bytes)', [FMaxHeaderSize]), stOversizeAttack);
                 Exit;
               end;
@@ -607,6 +612,7 @@ begin
           begin
             if FHeadersEndPos > FMaxHeaderSize then
             begin
+              FIsHeaderTooLarge := True;
               SetError(Format('Headers size exceeds maximum limit (%d bytes)', [FMaxHeaderSize]), stOversizeAttack);
               Exit;
             end;
@@ -619,6 +625,7 @@ begin
           begin
             if FRawBufferSize >= FMaxHeaderSize then
             begin
+              FIsHeaderTooLarge := True;
               SetError(Format('Headers block size reached limit (%d) without end-of-headers marker.', [FMaxHeaderSize]), stOversizeAttack);
               Exit;
             end;
@@ -1417,6 +1424,7 @@ begin
     end;
     if LineLen > FMaxHeaderLineLength then
     begin
+      FIsHeaderTooLarge := True;
       SetError(Format('Header line exceeds maximum length (%d bytes)', [FMaxHeaderLineLength]), stOversizeAttack);
       Exit(True);
     end;
@@ -1718,6 +1726,7 @@ begin
     end;
     if LineLen > FMaxHeaderLineLength then
     begin
+      FIsHeaderTooLarge := True;
       SetError(Format('Header line exceeds maximum length (%d bytes)', [FMaxHeaderLineLength]), stOversizeAttack);
       Exit;
     end;
@@ -1841,6 +1850,7 @@ begin
          Continue;
       if Length(Line) > FMaxHeaderLineLength then
       begin
+        FIsHeaderTooLarge := True;
         SetError(Format('Header too long in line %d', [I + 1]));
         Exit;
       end;

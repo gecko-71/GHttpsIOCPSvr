@@ -1,4 +1,4 @@
-﻿{
+{
   MIT License
 
   Copyright (c) (c) 2026 GECKO-71
@@ -41,7 +41,7 @@ uses
   System.JSON, System.NetEncoding, System.Generics.Collections,
   System.DateUtils, System.Math,
 {$ENDIF}
-  System.Hash, GPlatformCompat;
+  System.Hash, GPlatformCompat, GSec.Types, GSec.OpenSsl, GSec.Jwt;
 
 type
   TJWTError = (
@@ -116,6 +116,11 @@ type
     FRevokedTokens: TDictionary<string, TDateTime>;
     FRevocationLock: TCriticalSection;
     FRevocationStorePath: string;
+    FGSecJwt: TGSecJwtEngine;
+    FEnableRfc9964Jwt: Boolean;
+    FEnforceJtiReplay: Boolean;
+    FDefaultSigningKid: string;
+    FDefaultSigningAlg: TGSecJwtAlg;
     function ValidateAlgorithm(const Algorithm: string): Boolean;
     function CreateSignature(const HeaderPayload: string; const Algorithm: string = 'HS256'): string;
     function VerifySignature(const HeaderPayload, Signature: string; const Algorithm: string = 'HS256'): Boolean;
@@ -151,7 +156,17 @@ type
     procedure SetRevocationStorePath(const APath: string);
     procedure SaveRevocationsToFile(const APath: string);
     procedure LoadRevocationsFromFile(const APath: string);
+    procedure AddAsymmetricKey(const AKid: string; AAlg: TGSecJwtAlg; const APublicKeyPem: string; const APrivateKeyPem: string = '');
+    function GenerateAndAddAsymmetricKey(const AKid: string; AAlg: TGSecJwtAlg; out AError: string; ASetAsDefault: Boolean = True): Boolean;
+    procedure SetAllowedJwtAlgorithms(const AAlgorithms: array of TGSecJwtAlg);
+    function AddMlDsaAkpJwk(const AKid: string; const AJwkJson: string; out AError: string): Boolean;
+    function ValidateAsymmetricOrRfc9964Token(const AToken: string; out AResult: TGSecJwtVerifyResult): Boolean;
+    function CreateAsymmetricOrRfc9964Token(const AKid, APayloadJson: string; out AError: string): string;
+    property DefaultSigningKid: string read FDefaultSigningKid write FDefaultSigningKid;
+    property DefaultSigningAlg: TGSecJwtAlg read FDefaultSigningAlg write FDefaultSigningAlg;
     property RevocationStorePath: string read FRevocationStorePath write SetRevocationStorePath;
+    property EnableRfc9964Jwt: Boolean read FEnableRfc9964Jwt write FEnableRfc9964Jwt;
+    property EnforceJtiReplay: Boolean read FEnforceJtiReplay write FEnforceJtiReplay;
 
     property SecretKey: string read FSecretKey write FSecretKey;
     property Issuer: string read FIssuer write FIssuer;
@@ -271,6 +286,11 @@ begin
     FValidationLock := TCriticalSection.Create;
     FRevokedTokens := TDictionary<string, TDateTime>.Create;
     FRevocationLock := TCriticalSection.Create;
+    FGSecJwt := TGSecJwtEngine.Create;
+    FEnableRfc9964Jwt := False;
+    FEnforceJtiReplay := False;
+    FDefaultSigningKid := '';
+    FDefaultSigningAlg := jaNone;
     LogSecurityEvent('JWT Manager initialized', Format('Issuer: %s', [AIssuer]));
   except
     on E: Exception do
@@ -292,6 +312,8 @@ begin
       FRevokedTokens.Free;
     if Assigned(FRevocationLock) then
       FRevocationLock.Free;
+    if Assigned(FGSecJwt) then
+      FGSecJwt.Free;
   finally
     inherited Destroy;
   end;
@@ -640,6 +662,14 @@ begin
       Exit;
     end;
 
+    if (HeaderObj.GetValue('jwk') <> nil) or (HeaderObj.GetValue('jku') <> nil) or
+       (HeaderObj.GetValue('x5u') <> nil) or (HeaderObj.GetValue('x5c') <> nil) or
+       (HeaderObj.GetValue('crit') <> nil) then
+    begin
+      LogSecurityEvent('Header validation failed', 'Rejected jwk/jku/x5u/x5c/crit header');
+      Exit;
+    end;
+
     if not ValidateAlgorithm(Algorithm) then
     begin
       LogSecurityEvent('Header validation failed', 'Algorithm not allowed: ' + Algorithm);
@@ -778,6 +808,7 @@ var
   ExpTime, IatTime, NbfTime: Int64;
   SubValue, IssValue, AudValue, JtiValue, AlgValue: string;
   DecHeaderStr, DecPayloadStr: string;
+  SecRes: TGSecJwtVerifyResult;
 begin
   Result := False;
   JWT := TJWTToken.Create;
@@ -834,6 +865,26 @@ begin
 
       AlgValue := '';
       HeaderObj.TryGetValue<string>('alg', AlgValue);
+      if StrToJwtAlg(AlgValue) in [jaES256, jaEdDSA, jaRS256, jaMLDSA44, jaMLDSA65, jaMLDSA87] then
+      begin
+        if not ValidateAsymmetricOrRfc9964Token(Token, SecRes) then
+        begin
+          JWT.LastError := jeInvalidSignature;
+          JWT.ErrorMessage := SecRes.ErrorMsg;
+          Logger.Info('[LOG-JWT-FAIL] ' + JWT.ErrorMessage);
+          FreeAndNil(HeaderObj);
+          Exit;
+        end;
+        JWT.Subject := SecRes.Subject;
+        JWT.Issuer := FIssuer;
+        JWT.Audience := FAudience;
+        JWT.JwtId := SecRes.Jti;
+        JWT.Decoded := ParseJsonSafely(DecodeBase64Url(JWT.Payload));
+        JWT.IsValid := True;
+        Result := True;
+        FreeAndNil(HeaderObj);
+        Exit;
+      end;
       if not VerifySignature(JWT.Header + '.' + JWT.Payload, JWT.Signature, AlgValue) then
       begin
         JWT.LastError := jeInvalidSignature;
@@ -917,6 +968,7 @@ var
   GeneratedJti: string;
   HeaderBytes, PayloadBytes: TBytes;
   Pair: TJSONPair;
+  SignErr: string;
 begin
   Result := '';
   Header := nil;
@@ -954,6 +1006,14 @@ begin
                 SameText(Pair.JsonString.Value, 'jti')) then
           Payload.AddPair(Pair.JsonString.Value, Pair.JsonValue.Clone as TJSONValue);
       end;
+    end;
+
+    if FDefaultSigningKid <> '' then
+    begin
+      Result := CreateAsymmetricOrRfc9964Token(FDefaultSigningKid, Payload.ToJSON, SignErr);
+      if Result = '' then
+        LogSecurityEvent('Asymmetric token creation failed', SignErr);
+      Exit;
     end;
 
     HeaderBytes := TEncoding.UTF8.GetBytes(Header.ToString);
@@ -1352,6 +1412,247 @@ begin
   FRevocationStorePath := APath;
   if (FRevocationStorePath <> '') and FileExists(FRevocationStorePath) then
     LoadRevocationsFromFile(FRevocationStorePath);
+end;
+
+procedure TJWTManager.AddAsymmetricKey(const AKid: string; AAlg: TGSecJwtAlg;
+  const APublicKeyPem: string; const APrivateKeyPem: string);
+var
+  Entry: TGSecJwtKeyEntry;
+  ErrMsg: string;
+begin
+  GSec.OpenSsl.EnsureOpenSslLoaded(ErrMsg);
+  FillChar(Entry, SizeOf(Entry), 0);
+  Entry.Kid := AKid;
+  Entry.Alg := AAlg;
+  Entry.PublicKeyPem := APublicKeyPem;
+  Entry.PrivateKeyPem := APrivateKeyPem;
+  FGSecJwt.AddKey(Entry);
+end;
+
+procedure TJWTManager.SetAllowedJwtAlgorithms(const AAlgorithms: array of TGSecJwtAlg);
+var
+  I: Integer;
+  Count: Integer;
+  AlgStr: string;
+begin
+  SetLength(FAllowedAlgorithms, Length(AAlgorithms));
+  Count := 0;
+  for I := 0 to High(AAlgorithms) do
+  begin
+    AlgStr := JwtAlgToStr(AAlgorithms[I]);
+    if AlgStr <> '' then
+    begin
+      FAllowedAlgorithms[Count] := AlgStr;
+      Inc(Count);
+      if AAlgorithms[I] in [jaMLDSA44, jaMLDSA65, jaMLDSA87] then
+      begin
+        if FMaxTokenSize < 16384 then
+          FMaxTokenSize := 16384;
+      end;
+    end;
+  end;
+  SetLength(FAllowedAlgorithms, Count);
+end;
+
+function TJWTManager.GenerateAndAddAsymmetricKey(const AKid: string; AAlg: TGSecJwtAlg; out AError: string; ASetAsDefault: Boolean): Boolean;
+var
+  Ctx: PEVP_PKEY_CTX;
+  PKey: PEVP_PKEY;
+  PrivBio: PBIO;
+  PubBio: PBIO;
+  PrivPem: string;
+  PubPem: string;
+  AlgStr: string;
+  I: Integer;
+  ExistsAlg: Boolean;
+  NewLen: Integer;
+begin
+  Result := False;
+  AError := '';
+  if not GSec.OpenSsl.EnsureOpenSslLoaded(AError) then
+    Exit;
+
+  Ctx := nil;
+  PKey := nil;
+  case AAlg of
+    jaES256:
+    begin
+      Ctx := OsslEvpPkeyCtxNewId(EVP_PKEY_EC, nil);
+      if (Ctx <> nil) and (OsslEvpPkeyKeygenInit(Ctx) = 1) then
+      begin
+        OsslEvpPkeyCtxSetEcParamgenCurveNid(Ctx, NID_X9_62_prime256v1);
+        OsslEvpPkeyKeygen(Ctx, PKey);
+      end;
+    end;
+    jaEdDSA:
+    begin
+      Ctx := OsslEvpPkeyCtxNewId(EVP_PKEY_ED25519, nil);
+      if (Ctx <> nil) and (OsslEvpPkeyKeygenInit(Ctx) = 1) then
+        OsslEvpPkeyKeygen(Ctx, PKey);
+    end;
+    jaRS256:
+    begin
+      Ctx := OsslEvpPkeyCtxNewId(EVP_PKEY_RSA, nil);
+      if (Ctx <> nil) and (OsslEvpPkeyKeygenInit(Ctx) = 1) then
+      begin
+        OsslEvpPkeyCtxSetRsaKeygenBits(Ctx, 2048);
+        OsslEvpPkeyKeygen(Ctx, PKey);
+      end;
+    end;
+    jaMLDSA44, jaMLDSA65, jaMLDSA87:
+    begin
+      if Assigned(OsslEvpPkeyCtxNewFromName) then
+      begin
+        if AAlg = jaMLDSA44 then
+          Ctx := OsslEvpPkeyCtxNewFromName(nil, 'ML-DSA-44', nil)
+        else if AAlg = jaMLDSA87 then
+          Ctx := OsslEvpPkeyCtxNewFromName(nil, 'ML-DSA-87', nil)
+        else
+          Ctx := OsslEvpPkeyCtxNewFromName(nil, 'ML-DSA-65', nil);
+        if (Ctx <> nil) and (OsslEvpPkeyKeygenInit(Ctx) = 1) then
+          OsslEvpPkeyKeygen(Ctx, PKey);
+      end;
+    end;
+  else
+    AError := 'Unsupported asymmetric JWT algorithm';
+    Exit;
+  end;
+
+  if Ctx <> nil then
+    OsslEvpPkeyCtxFree(Ctx);
+
+  if PKey = nil then
+  begin
+    AError := 'Asymmetric JWT key generation failed: ' + GetLastOpenSslErrors;
+    Exit;
+  end;
+
+  PrivBio := OsslBioNew(OsslBioSMem());
+  PubBio := OsslBioNew(OsslBioSMem());
+  try
+    if (PrivBio <> nil) and (PubBio <> nil) and
+       (OsslPemWriteBioPrivateKey(PrivBio, PKey, nil, nil, 0, nil, nil) = 1) and
+       (OsslPemWriteBioPubKey(PubBio, PKey) = 1) then
+    begin
+      PrivPem := BioToString(PrivBio);
+      PubPem := BioToString(PubBio);
+    end
+    else
+    begin
+      PrivPem := '';
+      PubPem := '';
+      AError := 'Failed to export generated JWT key pair to PEM: ' + GetLastOpenSslErrors;
+    end;
+  finally
+    if PrivBio <> nil then
+      OsslBioFree(PrivBio);
+    if PubBio <> nil then
+      OsslBioFree(PubBio);
+    OsslEvpPkeyFree(PKey);
+  end;
+
+  if (PrivPem = '') or (PubPem = '') then
+    Exit;
+
+  AddAsymmetricKey(AKid, AAlg, PubPem, PrivPem);
+  AlgStr := JwtAlgToStr(AAlg);
+  ExistsAlg := False;
+  for I := 0 to High(FAllowedAlgorithms) do
+  begin
+    if SameText(FAllowedAlgorithms[I], AlgStr) then
+    begin
+      ExistsAlg := True;
+      Break;
+    end;
+  end;
+  if not ExistsAlg then
+  begin
+    NewLen := Length(FAllowedAlgorithms);
+    SetLength(FAllowedAlgorithms, NewLen + 1);
+    FAllowedAlgorithms[NewLen] := AlgStr;
+  end;
+  if AAlg in [jaMLDSA44, jaMLDSA65, jaMLDSA87] then
+  begin
+    FEnableRfc9964Jwt := True;
+    if FMaxTokenSize < 16384 then
+      FMaxTokenSize := 16384;
+  end;
+  if ASetAsDefault then
+  begin
+    FDefaultSigningKid := AKid;
+    FDefaultSigningAlg := AAlg;
+  end;
+  Result := True;
+end;
+
+function TJWTManager.AddMlDsaAkpJwk(const AKid: string; const AJwkJson: string; out AError: string): Boolean;
+var
+  Alg: TGSecJwtAlg;
+  PrivPem, PubPem: string;
+begin
+  Result := False;
+  if not GSec.OpenSsl.EnsureOpenSslLoaded(AError) then
+    Exit;
+  if ImportMlDsaPrivateKeyFromAkpJwk(AJwkJson, Alg, PrivPem, PubPem, AError) then
+  begin
+    AddAsymmetricKey(AKid, Alg, PubPem, PrivPem);
+    Result := True;
+    Exit;
+  end;
+  if ImportMlDsaPublicKeyFromAkpJwk(AJwkJson, Alg, PubPem, AError) then
+  begin
+    AddAsymmetricKey(AKid, Alg, PubPem, '');
+    Result := True;
+  end;
+end;
+
+function TJWTManager.ValidateAsymmetricOrRfc9964Token(const AToken: string; out AResult: TGSecJwtVerifyResult): Boolean;
+var
+  Opts: TGSecJwtVerifyOptions;
+  I, Count: Integer;
+  AlgVal: TGSecJwtAlg;
+  ErrMsg: string;
+  NowUnix: Int64;
+begin
+  FillChar(AResult, SizeOf(AResult), 0);
+  if not GSec.OpenSsl.EnsureOpenSslLoaded(ErrMsg) then
+  begin
+    AResult.ErrorMsg := ErrMsg;
+    Result := False;
+    Exit;
+  end;
+  Opts := DefaultJwtVerifyOptions;
+  Opts.ExpectedIssuer := FIssuer;
+  Opts.ExpectedAudience := FAudience;
+  Opts.ClockSkewSeconds := FClockSkewTolerance;
+  Opts.MaxTokenBytes := FMaxTokenSize;
+  Opts.EnableRfc9964 := FEnableRfc9964Jwt;
+  Opts.CheckJtiReplay := FEnforceJtiReplay;
+  SetLength(Opts.AllowedAlgorithms, Length(FAllowedAlgorithms));
+  Count := 0;
+  for I := 0 to High(FAllowedAlgorithms) do
+  begin
+    AlgVal := StrToJwtAlg(FAllowedAlgorithms[I]);
+    if AlgVal <> jaNone then
+    begin
+      Opts.AllowedAlgorithms[Count] := AlgVal;
+      Inc(Count);
+    end;
+  end;
+  SetLength(Opts.AllowedAlgorithms, Count);
+  NowUnix := DateTimeToUnix(NowUTC, True);
+  AResult := FGSecJwt.VerifyToken(AToken, Opts, NowUnix);
+  Result := AResult.Valid;
+end;
+
+function TJWTManager.CreateAsymmetricOrRfc9964Token(const AKid, APayloadJson: string; out AError: string): string;
+begin
+  if not GSec.OpenSsl.EnsureOpenSslLoaded(AError) then
+  begin
+    Result := '';
+    Exit;
+  end;
+  Result := FGSecJwt.SignToken(AKid, APayloadJson, AError);
 end;
 
 end.

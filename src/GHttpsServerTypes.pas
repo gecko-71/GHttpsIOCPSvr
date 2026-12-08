@@ -39,7 +39,8 @@ uses
 {$ENDIF}
   GPlatformCompat,
   WinApiAdditions,
-  GRequest
+  GRequest,
+  GSec.Types
 {$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX_ENABLE_HTTP3)}
   ,
   Http3.Request,
@@ -52,10 +53,40 @@ uses
 
 type
   TTlsProvider = WinApiAdditions.TTlsProvider;
+  TSecurityProfile = GSec.Types.TGSecSecurityProfile;
+  TSigAlgPolicy = GSec.Types.TGSecSigAlgPolicy;
 
 const
   tpSchannel = WinApiAdditions.tpSchannel;
   tpOpenSSL = WinApiAdditions.tpOpenSSL;
+  spCompat = GSec.Types.spCompat;
+  spModern = GSec.Types.spModern;
+  spStrict = GSec.Types.spStrict;
+  saDefault = GSec.Types.saDefault;
+  saMlDsa44 = GSec.Types.saMlDsa44;
+  saMlDsa65 = GSec.Types.saMlDsa65;
+  saMlDsa87 = GSec.Types.saMlDsa87;
+  saRsaPss256 = GSec.Types.saRsaPss256;
+  saEcdsaP256 = GSec.Types.saEcdsaP256;
+  saEd25519 = GSec.Types.saEd25519;
+
+type
+  TServerSecurityOptions = record
+    SecurityProfile: TSecurityProfile;
+    EnablePqcHybridKeyExchange: Boolean;
+    SecondaryCertFile: string;
+    SecondaryKeyFile: string;
+    TertiaryCertFile: string;
+    TertiaryKeyFile: string;
+    CustomGroupsList: string;
+    CustomSigAlgsList: string;
+    SigAlgPolicy: TSigAlgPolicy;
+    CrlFile: string;
+    OcspStapleFile: string;
+    EnableRfc9964Jwt: Boolean;
+    DisableZeroRtt: Boolean;
+    EnableTicketKeyRotation: Boolean;
+  end;
 
 type
   TServerProtocolMode = (
@@ -120,6 +151,7 @@ type
 
 function GetEndpointKey(const AMethod: THttpMethod; const APath: string): string;
 function GetPrimaryIPv4Address: string;
+function DefaultServerSecurityOptions(AProfile: TSecurityProfile = spCompat): TServerSecurityOptions;
 
 implementation
 
@@ -228,6 +260,16 @@ begin
   WindowStartTick := GGetTickCount64;
   FailureCount := 0;
   BlockedUntilTick := 0;
+end;
+
+function DefaultServerSecurityOptions(AProfile: TSecurityProfile): TServerSecurityOptions;
+begin
+  Result := Default(TServerSecurityOptions);
+  Result.SecurityProfile := AProfile;
+  Result.EnablePqcHybridKeyExchange := AProfile <> spCompat;
+  Result.DisableZeroRtt := True;
+  Result.EnableTicketKeyRotation := AProfile <> spCompat;
+  Result.EnableRfc9964Jwt := False;
 end;
 
 end.

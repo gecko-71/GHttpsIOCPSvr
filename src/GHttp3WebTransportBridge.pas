@@ -477,6 +477,7 @@ var
   H3AllowOrigin: string;
   HdrList: TList<TPair<string, string>>;
   TotalH3HeaderBytes: Integer;
+  MaxHdrLimit: Integer;
   BodyStrm: TMemoryStream;
 begin
   AStatusCode := 404;
@@ -520,11 +521,15 @@ begin
       Exit;
     end;
 
+    if (FMaxRequestHederSizePtr <> nil) and (FMaxRequestHederSizePtr^ >= 1024) and (FMaxRequestHederSizePtr^ < 12288) then
+      MaxHdrLimit := FMaxRequestHederSizePtr^
+    else
+      MaxHdrLimit := 12288;
     TotalH3HeaderBytes := 0;
     for Hdr in AHeaders do
     begin
       Inc(TotalH3HeaderBytes, Length(Hdr.Key) + Length(Hdr.Value));
-      if (Length(Hdr.Value) > 1024) or (TotalH3HeaderBytes > 1500) then
+      if (Length(Hdr.Value) > MaxHdrLimit) or (TotalH3HeaderBytes > MaxHdrLimit) then
       begin
         AStatusCode := 431;
         AContentType := 'text/plain';
@@ -941,7 +946,10 @@ end;
 
 procedure THttp3WebTransportBridge.HandleQuicHandshakeFailed(Sender: TObject; const ARemoteIP: string);
 begin
-  FIpSecurity.RecordQuicHandshakeFailure(ARemoteIP, FmTLSModePtr^ = mtlsRequired);
+  if FQuicForceStatelessRetry then
+    FIpSecurity.RecordQuicHandshakeFailure(ARemoteIP, FmTLSModePtr^ = mtlsRequired)
+  else
+    Logger.Debug('[QUIC-SECURITY] Ignored pre-Retry handshake failure for unvalidated IP %s', [ARemoteIP]);
 end;
 
 end.

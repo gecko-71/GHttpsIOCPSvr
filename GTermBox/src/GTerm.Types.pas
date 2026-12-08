@@ -23,6 +23,10 @@
 }
 unit GTerm.Types;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
 interface
 
 uses

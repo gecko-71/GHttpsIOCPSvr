@@ -182,12 +182,14 @@ set +e
     "-o$OUT_BIN" \
     "-Fu$WORK_DIR" \
     "-Fu$WORK_DIR/src" \
+    "-Fu$WORK_DIR/GSecLib" \
     "-Fu$WORK_DIR/src/compat" \
     "-Fu$WORK_DIR/PortableIO" \
     "-Fu$WORK_DIR/Http3DelphiV3" \
     "-Fu$WORK_DIR/Http3DelphiV3/ls-qpack" \
     "-Fi$WORK_DIR/src" \
     "-Fl$WORK_DIR/LIB" \
+    "-Fl$WORK_DIR/libs" \
     "-Fl$WORK_DIR/bin" \
     "-Fl$OUT_DIR" \
     "-Fl/usr/local/lib" \
@@ -229,6 +231,10 @@ if [ $RC -eq 0 ] && [ -x "$OUT_BIN" ]; then
     cp -rf "$LIB_DIR"/* "$WORK_DIR/bin/LIB/" 2>/dev/null || true
     find "$LIB_DIR" -type f \( -name "*.so*" -o -name "*.dll" \) -exec cp -f {} "$OUT_DIR/" \; 2>/dev/null || true
     find "$LIB_DIR" -type f \( -name "*.so*" -o -name "*.dll" \) -exec cp -f {} "$WORK_DIR/bin/" \; 2>/dev/null || true
+  fi
+  if [ -d "$WORK_DIR/libs" ]; then
+    find "$WORK_DIR/libs" -type f -name "*.so*" -exec cp -f {} "$OUT_DIR/" \; 2>/dev/null || true
+    find "$WORK_DIR/libs" -type f -name "*.so*" -exec cp -f {} "$WORK_DIR/bin/" \; 2>/dev/null || true
   fi
   exit 0
 else

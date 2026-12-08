@@ -42,6 +42,10 @@ ALL_TARGETS=(
   "GHttpsIOCPSvrWebTransport.dpr"
   "GTermBox/GTermBoxServer.dpr"
   "GTermBox/ManageUsers.dpr"
+  "DEMO2/01_MldsaHttpsDemo/MldsaHttpsServerSSL.dpr"
+  "DEMO2/01_MldsaHttpsDemo/MldsaHttpsClient.dpr"
+  "DEMO2/02_MldsaJwtDemo/MldsaJwtServer.dpr"
+  "DEMO2/02_MldsaJwtDemo/MldsaJwtClient.dpr"
 )
 
 if [ -f "$DEMO_GROUP" ]; then

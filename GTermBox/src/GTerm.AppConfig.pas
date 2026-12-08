@@ -23,6 +23,10 @@
 }
 unit GTerm.AppConfig;
 
+{$IFDEF FPC}
+  {$I GPlatform.inc}
+{$ENDIF}
+
 interface
 
 uses
@@ -162,9 +166,9 @@ var
   NewApps: TArray<TAppEntry>;
   NewWriteTime: TDateTime;
 begin
-  if not FileExists(APath) then
+  if not FileExists({$IFDEF FPC}AnsiString(UTF8Encode(APath)){$ELSE}APath{$ENDIF}) then
   begin
-    Logger.Warn(Format('[Config] apps.json not found at: %s — using hardcoded defaults', [APath]));
+    Logger.Warn('[Config] apps.json not found at: ' + APath + ' — using hardcoded defaults');
     Exit;
   end;
 
@@ -173,8 +177,8 @@ begin
   try
     with TStringList.Create do
     try
-      LoadFromFile(APath, TEncoding.UTF8);
-      JsonText := Text;
+      LoadFromFile({$IFDEF FPC}AnsiString(UTF8Encode(APath)){$ELSE}APath{$ENDIF}, TEncoding.UTF8);
+      JsonText := {$IFDEF FPC}UTF8ToString(RawByteString(Text)){$ELSE}Text{$ENDIF};
     finally
       Free;
     end;

@@ -2,6 +2,7 @@
 set -e
 
 WORK_DIR="${WORK_DIR:-/home/ghttps/work}"
+OPENSSL_PREFIX="${OPENSSL_PREFIX:-/home/ghttps/openssl-3.5}"
 
 TARGET_LIB="all"
 FORCE_REBUILD="0"
@@ -23,7 +24,7 @@ for arg in "$@"; do
       echo "  ls-qpack  LiteSpeed QPACK library (libls-qpack.so)"
       echo "  msquic    Microsoft QUIC library (libmsquic.so.2)"
       echo "  uring     Linux io_uring library (liburing.so)"
-      echo "  openssl   OpenSSL 3 libraries (libssl.so.3, libcrypto.so.3)"
+      echo "  openssl   OpenSSL 3.5 libraries (libssl.so.3, libcrypto.so.3, ML-DSA/ML-KEM PQC)"
       echo ""
       echo "Options:"
       echo "  --force, -Force     Forces downloading and recompiling from source"
@@ -85,7 +86,7 @@ echo "Verify only mode: $VERIFY_ONLY"
 echo "Working dir:      $WORK_DIR"
 
 HAS_SSL=0
-if ldconfig -p 2>/dev/null | grep -q 'libssl\.so\.3'; then
+if [ -x "$OPENSSL_PREFIX/bin/openssl" ] && [ -f "$OPENSSL_PREFIX/lib/libssl.so.3" ] && [ -f "$OPENSSL_PREFIX/lib/libcrypto.so.3" ]; then
   HAS_SSL=1
 fi
 
@@ -95,7 +96,9 @@ if ldconfig -p 2>/dev/null | grep -q 'liburing'; then
 fi
 
 HAS_MSQUIC=0
-if ldconfig -p 2>/dev/null | grep -q 'libmsquic\.so\.2' || [ -f "$WORK_DIR/libs/libmsquic.so" ] || [ -f "$WORK_DIR/libs/libmsquic.so.2" ]; then
+if [ -f "$WORK_DIR/bin/libmsquic.so.2" ] && ldd "$WORK_DIR/bin/libmsquic.so.2" 2>/dev/null | grep -q "$OPENSSL_PREFIX"; then
+  HAS_MSQUIC=1
+elif [ ! -d "/mnt/c/PRJ/GHttpsIOCPSvr-mainv3/GHttpsIOCPSvr/http3_src/sources/msquic_full" ] && (ldconfig -p 2>/dev/null | grep -q 'libmsquic\.so\.2' || [ -f "$WORK_DIR/libs/libmsquic.so" ] || [ -f "$WORK_DIR/libs/libmsquic.so.2" ]); then
   HAS_MSQUIC=1
 fi
 
@@ -137,10 +140,33 @@ fi
 
 if [ "$TARGET_LIB" = "all" ] || [ "$TARGET_LIB" = "openssl" ]; then
   if [ "$HAS_SSL" -eq 0 ] || [ "$FORCE_REBUILD" = "1" ]; then
-    echo "Installing / refreshing OpenSSL 3 libraries..."
+    echo "Installing prerequisites and building OpenSSL 3.5 into $OPENSSL_PREFIX..."
     sudo apt-get update
-    sudo apt-get install -y libssl3 libssl-dev
+    sudo apt-get install -y build-essential perl git libssl3 libssl-dev
+    rm -rf /tmp/openssl-3.5-src
+    git clone --depth 1 --branch openssl-3.5 https://github.com/openssl/openssl.git /tmp/openssl-3.5-src
+    (
+      cd /tmp/openssl-3.5-src
+      ./Configure --prefix="$OPENSSL_PREFIX" --openssldir="$OPENSSL_PREFIX/ssl" --libdir=lib shared
+      make -j"$(nproc)"
+      make install_sw
+    )
+    mkdir -p "$OPENSSL_PREFIX/ssl"
+    if [ -f /etc/ssl/openssl.cnf ]; then
+      cp -f /etc/ssl/openssl.cnf "$OPENSSL_PREFIX/ssl/openssl.cnf"
+    fi
+    cd "$WORK_DIR"
+    rm -rf /tmp/openssl-3.5-src
+    echo "$OPENSSL_PREFIX/lib" | sudo tee /etc/ld.so.conf.d/openssl-3.5.conf >/dev/null
     sudo ldconfig
+    sudo ln -sf "$OPENSSL_PREFIX/bin/openssl" /usr/local/bin/openssl
+  fi
+  if [ -d "$OPENSSL_PREFIX/lib" ]; then
+    mkdir -p "$WORK_DIR/bin" "$WORK_DIR/LIB"
+    cp -af "$OPENSSL_PREFIX/lib"/libssl.so* "$WORK_DIR/bin/" 2>/dev/null || true
+    cp -af "$OPENSSL_PREFIX/lib"/libcrypto.so* "$WORK_DIR/bin/" 2>/dev/null || true
+    cp -af "$OPENSSL_PREFIX/lib"/libssl.so* "$WORK_DIR/LIB/" 2>/dev/null || true
+    cp -af "$OPENSSL_PREFIX/lib"/libcrypto.so* "$WORK_DIR/LIB/" 2>/dev/null || true
   fi
 fi
 
@@ -151,11 +177,14 @@ if [ "$TARGET_LIB" = "all" ] || [ "$TARGET_LIB" = "uring" ]; then
       echo "Package liburing-dev not available, building from source git repository..."
       rm -rf /tmp/liburing-src
       git clone --depth 1 https://github.com/axboe/liburing.git /tmp/liburing-src
-      cd /tmp/liburing-src
-      ./configure --prefix=/usr
-      make -j"$(nproc)"
-      sudo make install
+      (
+        cd /tmp/liburing-src
+        ./configure --prefix=/usr
+        make -j"$(nproc)"
+        sudo make install
+      )
       sudo ldconfig
+      cd "$WORK_DIR"
       rm -rf /tmp/liburing-src
     fi
   fi
@@ -169,8 +198,21 @@ if [ "$TARGET_LIB" = "all" ] || [ "$TARGET_LIB" = "msquic" ]; then
     sudo dpkg -i /tmp/packages-microsoft-prod.deb
     rm -f /tmp/packages-microsoft-prod.deb
     sudo apt-get update
-    sudo apt-get install -y libmsquic
+    sudo apt-get install -y libmsquic cmake ninja-build libnuma1
     sudo ldconfig
+    MSQUIC_SRC="/mnt/c/PRJ/GHttpsIOCPSvr-mainv3/GHttpsIOCPSvr/http3_src/sources/msquic_full"
+    MSQUIC_SCRIPT=""
+    if [ -f "$WORK_DIR/LINUX/build_msquic_openssl35_wsl.sh" ]; then
+      MSQUIC_SCRIPT="$WORK_DIR/LINUX/build_msquic_openssl35_wsl.sh"
+    elif [ -f "$WORK_DIR/build_msquic_openssl35_wsl.sh" ]; then
+      MSQUIC_SCRIPT="$WORK_DIR/build_msquic_openssl35_wsl.sh"
+    elif [ -f "/mnt/c/PRJ/GHttpsIOCPSvr-mainv3/GHttpsIOCPSvr/LINUX/build_msquic_openssl35_wsl.sh" ]; then
+      MSQUIC_SCRIPT="/mnt/c/PRJ/GHttpsIOCPSvr-mainv3/GHttpsIOCPSvr/LINUX/build_msquic_openssl35_wsl.sh"
+    fi
+    if [ -n "$MSQUIC_SCRIPT" ] && [ -d "$MSQUIC_SRC" ]; then
+      echo "Building libmsquic.so.2 against OpenSSL 3.5 ($OPENSSL_PREFIX)..."
+      OSSL_DIR="$OPENSSL_PREFIX" WORK_DIR="$WORK_DIR" bash "$MSQUIC_SCRIPT" "$MSQUIC_SRC"
+    fi
   fi
 fi
 
@@ -188,18 +230,21 @@ if [ "$TARGET_LIB" = "all" ] || [ "$TARGET_LIB" = "ls-qpack" ]; then
       echo "ERROR: libls-qpack.so was not produced by CMake build." >&2
       exit 1
     fi
+    mkdir -p "$WORK_DIR/libs" "$WORK_DIR/LIB" "$WORK_DIR/bin"
     cp -f "$SO_FOUND" "$WORK_DIR/libs/libls-qpack.so"
-    chmod 0755 "$WORK_DIR/libs/libls-qpack.so"
+    cp -f "$SO_FOUND" "$WORK_DIR/LIB/libls-qpack.so"
+    cp -f "$SO_FOUND" "$WORK_DIR/bin/libls-qpack.so"
+    chmod 0755 "$WORK_DIR/libs/libls-qpack.so" "$WORK_DIR/LIB/libls-qpack.so" "$WORK_DIR/bin/libls-qpack.so"
     rm -rf /tmp/ls-qpack-build /tmp/ls-qpack-src
-    echo "libls-qpack.so successfully deployed to $WORK_DIR/libs/libls-qpack.so"
+    echo "libls-qpack.so successfully deployed to $WORK_DIR/libs, $WORK_DIR/LIB and $WORK_DIR/bin"
   fi
 fi
 
 echo "=== Verification of target libraries ==="
 
 if [ "$TARGET_LIB" = "all" ] || [ "$TARGET_LIB" = "openssl" ]; then
-  ldconfig -p 2>/dev/null | grep -q 'libssl\.so\.3' || { echo "MISSING: libssl.so.3" >&2; exit 1; }
-  echo "  [OK] OpenSSL 3 (libssl.so.3)"
+  [ -x "$OPENSSL_PREFIX/bin/openssl" ] && [ -f "$OPENSSL_PREFIX/lib/libssl.so.3" ] || { echo "MISSING: OpenSSL 3.5 in $OPENSSL_PREFIX" >&2; exit 1; }
+  echo "  [OK] OpenSSL 3.5 ($OPENSSL_PREFIX)"
 fi
 
 if [ "$TARGET_LIB" = "all" ] || [ "$TARGET_LIB" = "uring" ]; then

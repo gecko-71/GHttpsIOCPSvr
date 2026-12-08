@@ -153,6 +153,7 @@ type
     function MaxRequestHederSizePtr: PInteger;
     function MaxRequestSizePtr: PInt64;
     procedure ResetPendingAccepts;
+    procedure DrainActiveOverlappedOnStop;
     class function WorkerThreadProc(Parameter: Pointer): DWORD; stdcall; static;
     class function MonitorThreadProc(Parameter: Pointer): DWORD; stdcall; static;
     property ListenSocket: TSocket read FListenSocket write FListenSocket;
@@ -401,6 +402,47 @@ begin
   except
     on E: Exception do
       Logger.Error('Error in CleanupConnectionWithReason: ' + E.Message);
+  end;
+end;
+
+procedure TIocpWorkerEngine.DrainActiveOverlappedOnStop;
+var
+  ActiveKeys: TArray<POverlappedEx>;
+  Ov: POverlappedEx;
+begin
+  if (not Assigned(FActiveOverlapped)) or (not Assigned(FActiveOverlappedLock)) then
+    Exit;
+  FActiveOverlappedLock.Enter;
+  try
+    ActiveKeys := FActiveOverlapped.Keys.ToArray;
+  finally
+    FActiveOverlappedLock.Leave;
+  end;
+  for Ov in ActiveKeys do
+  begin
+    if not Assigned(Ov) then
+      Continue;
+    if Ov^.OpType = otAccept then
+    begin
+      FActiveOverlappedLock.Enter;
+      try
+        if not FActiveOverlapped.ContainsKey(Ov) then
+          Continue;
+        FActiveOverlapped.Remove(Ov);
+      finally
+        FActiveOverlappedLock.Leave;
+      end;
+      if Ov^.ClientSocket <> INVALID_SOCKET then
+      begin
+        closesocket(Ov^.ClientSocket);
+        Ov^.ClientSocket := INVALID_SOCKET;
+      end;
+      Ov^.Socket := INVALID_SOCKET;
+      CleanupOverlappedEx(Ov);
+      FOverlappedPool.Release(Ov);
+    end
+    else
+      CleanupConnectionWithReason(Ov, 'Server shutdown aborted');
   end;
 end;
 
@@ -1254,6 +1296,7 @@ var
   BatchEntries: array[0..31] of TOverlappedEntry;
   BatchCount: ULONG;
   BatchIdx: ULONG;
+  RemIdx: ULONG;
   EntryInternal: ULONG_PTR;
 begin
   Engine := TIocpWorkerEngine(Parameter);
@@ -1314,6 +1357,14 @@ begin
       ConsecutiveErrors := 0;
       if OverlappedEx = nil then
       begin
+        if (Engine.FCompletionPort <> 0) and (BatchCount > 0) and (BatchIdx < BatchCount) then
+        begin
+          for RemIdx := BatchIdx to BatchCount - 1 do
+          begin
+            if BatchEntries[RemIdx].lpOverlapped = nil then
+              PostQueuedCompletionStatus(Engine.FCompletionPort, 0, 0, nil);
+          end;
+        end;
         Logger.Info('Worker thread received shutdown signal');
         Break;
       end;
@@ -2171,9 +2222,10 @@ begin
           end;
           Continue;
         end;
-        ERROR_INVALID_HANDLE:
+        ERROR_INVALID_HANDLE,
+        735:
         begin
-          Logger.Info('Completion port invalid - terminating thread');
+          Logger.Info('Completion port invalid or abandoned - terminating thread');
           GracefulShutdown := True;
         end;
 
@@ -2265,6 +2317,8 @@ begin
           end
           else
           begin
+            if not Engine.FRunning then
+              Break;
             Inc(ConsecutiveErrors);
             Logger.Info(Format('Fatal error GetQueuedCompletionStatus without context: %d (consecutive: %d)', [Status, ConsecutiveErrors]));
 
