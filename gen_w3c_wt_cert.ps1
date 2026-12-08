@@ -1,8 +1,99 @@
 param(
     [string]$ServerIp = $env:TEST_SERVER_BIND_IP,
     [string]$TlsProvider = $env:GHTTPS_TLS_PROVIDER,
-    [string]$ExportDir = ""
+    [string]$ExportDir = "",
+    [ValidateSet("ECDSA","ECDSA-P256","ECDSA-P384","RSA","RSA3072","Ed25519","ML-DSA-44","ML-DSA-65","ML-DSA-87","DualCert","TriCert")][string]$KeyType = "ECDSA",
+    [switch]$RotateOverlap
 )
+
+$EffectiveTlsProvider = if ([string]::IsNullOrWhiteSpace($TlsProvider)) { "tpSchannel" } else { $TlsProvider }
+
+function Invoke-GSecGenW3cCert([string]$Kind, [int]$Days, [string]$OutCrt, [string]$OutKey) {
+    $candidates = @(
+        (Join-Path $PSScriptRoot "GSecLib\tests\Win64\Debug\GSecLibTest.exe"),
+        (Join-Path $PSScriptRoot "GSecLib\tests\Win64\Release\GSecLibTest.exe"),
+        (Join-Path $PSScriptRoot "Win64\Debug\GSecLibTest.exe"),
+        (Join-Path $PSScriptRoot "Win64\Release\GSecLibTest.exe")
+    )
+    $exe = $null
+    foreach ($c in $candidates) {
+        if (Test-Path $c) {
+            $exe = $c
+            break
+        }
+    }
+    if (-not $exe) {
+        Write-Error "GSecLibTest.exe not found for KeyType=$Kind."
+        Exit 1
+    }
+    $outDir = Split-Path -Parent $OutCrt
+    if (-not (Test-Path $outDir)) {
+        New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+    }
+    $binDir = Join-Path $PSScriptRoot "bin"
+    $oldPath = $env:PATH
+    if (Test-Path $binDir) {
+        $env:PATH = "$binDir;$oldPath"
+    }
+    try {
+        & $exe --gen-cert $Kind localhost $Days $OutCrt $OutKey | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "GSecLibTest --gen-cert failed for $Kind (exit=$LASTEXITCODE)"
+            Exit $LASTEXITCODE
+        }
+    } finally {
+        $env:PATH = $oldPath
+    }
+}
+
+$IsPqcOrMulti = $KeyType -in @("ECDSA-P384","RSA3072","Ed25519","ML-DSA-44","ML-DSA-65","ML-DSA-87","DualCert","TriCert")
+if ($IsPqcOrMulti) {
+    $ExportTargets = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($ExportDir)) {
+        $resolvedExport = if ([System.IO.Path]::IsPathRooted($ExportDir)) { $ExportDir } else { Join-Path $PSScriptRoot $ExportDir }
+        $ExportTargets.Add($resolvedExport)
+    } else {
+        $ExportTargets.Add((Join-Path $PSScriptRoot "certs"))
+        $ExportTargets.Add((Join-Path $PSScriptRoot "Win64\Debug\certs"))
+        $ExportTargets.Add((Join-Path $PSScriptRoot "Win64\Release\certs"))
+    }
+    foreach ($t in ($ExportTargets | Select-Object -Unique)) {
+        if ($RotateOverlap -and (Test-Path (Join-Path $t "server.crt"))) {
+            Copy-Item -Path (Join-Path $t "server.crt") -Destination (Join-Path $t "server_prev.crt") -Force
+            if (Test-Path (Join-Path $t "server.key")) {
+                Copy-Item -Path (Join-Path $t "server.key") -Destination (Join-Path $t "server_prev.key") -Force
+            }
+        }
+        if ($KeyType -eq "DualCert") {
+            Invoke-GSecGenW3cCert "ECDSA" 14 (Join-Path $t "server.crt") (Join-Path $t "server.key")
+            Invoke-GSecGenW3cCert "RSA" 14 (Join-Path $t "server_rsa.crt") (Join-Path $t "server_rsa.key")
+        } elseif ($KeyType -eq "TriCert") {
+            Invoke-GSecGenW3cCert "ECDSA" 14 (Join-Path $t "server.crt") (Join-Path $t "server.key")
+            Invoke-GSecGenW3cCert "RSA" 14 (Join-Path $t "server_rsa.crt") (Join-Path $t "server_rsa.key")
+            Invoke-GSecGenW3cCert "ML-DSA-65" 14 (Join-Path $t "server_mldsa.crt") (Join-Path $t "server_mldsa.key")
+        } else {
+            Invoke-GSecGenW3cCert $KeyType 14 (Join-Path $t "server.crt") (Join-Path $t "server.key")
+        }
+        if ($RotateOverlap) {
+            $hashesList = @()
+            foreach ($cf in @((Join-Path $t "server.crt"), (Join-Path $t "server_prev.crt"))) {
+                if (Test-Path $cf) {
+                    $pemTxt = [System.IO.File]::ReadAllText($cf)
+                    $b64Clean = ($pemTxt -replace '-----BEGIN CERTIFICATE-----', '' -replace '-----END CERTIFICATE-----', '' -replace '\s+', '')
+                    if ($b64Clean) {
+                        $derBytes = [System.Convert]::FromBase64String($b64Clean)
+                        $hBytes = [System.Security.Cryptography.SHA256]::Create().ComputeHash($derBytes)
+                        $hashesList += ([System.BitConverter]::ToString($hBytes).Replace('-', '').ToLowerInvariant())
+                    }
+                }
+            }
+            $jsonHashes = ConvertTo-Json -InputObject @($hashesList | Select-Object -Unique) -Compress
+            [System.IO.File]::WriteAllText((Join-Path $t "server_hashes.json"), $jsonHashes, [System.Text.Encoding]::ASCII)
+        }
+    }
+    Write-Host "Generated W3C WT PEM certificates ($KeyType, 14 days, TLS Profile: $EffectiveTlsProvider)"
+    Exit 0
+}
 
 Write-Host "--- Generating W3C WebTransport Certificate (ECDSA P-256, 14 days) ---" -ForegroundColor Cyan
 
@@ -16,24 +107,41 @@ if ($ServerIp) { $dnsNames += $ServerIp }
 $dnsNames = @($dnsNames | Select-Object -Unique)
 $primaryIp = if ($ServerIp) { $ServerIp } elseif ($detectedIps.Count -gt 0) { $detectedIps[0] } else { '127.0.0.1' }
 
-Get-ChildItem Cert:\LocalMachine\GHttpsIOCPSvr -ErrorAction SilentlyContinue |
-    Where-Object { $_.Subject -like "*CN=$primaryIp*" -or $_.Subject -like "*CN=localhost*" -or $_.FriendlyName -eq "GHttpsIOCPSvr" } |
-    Remove-Item -Force -ErrorAction SilentlyContinue
+if (-not $RotateOverlap) {
+    Get-ChildItem Cert:\LocalMachine\GHttpsIOCPSvr -ErrorAction SilentlyContinue |
+        Where-Object { $_.Subject -like "*CN=$primaryIp*" -or $_.Subject -like "*CN=localhost*" -or $_.FriendlyName -eq "GHttpsIOCPSvr" } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+}
 
 $notBefore = (Get-Date).AddDays(-1)
 $notAfter  = (Get-Date).AddDays(13)
 
-$cert = New-SelfSignedCertificate `
-    -DnsName $dnsNames `
-    -CertStoreLocation 'Cert:\LocalMachine\My' `
-    -KeyAlgorithm ECDSA_nistP256 `
-    -HashAlgorithm SHA256 `
-    -KeyUsage DigitalSignature `
-    -KeyExportPolicy Exportable `
-    -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.1') `
-    -NotBefore $notBefore `
-    -NotAfter $notAfter `
-    -FriendlyName "GHttpsIOCPSvr"
+if ($KeyType -eq "RSA") {
+    $cert = New-SelfSignedCertificate `
+        -DnsName $dnsNames `
+        -CertStoreLocation 'Cert:\LocalMachine\My' `
+        -KeyAlgorithm RSA `
+        -KeyLength 2048 `
+        -HashAlgorithm SHA256 `
+        -KeyUsage DigitalSignature, KeyEncipherment `
+        -KeyExportPolicy Exportable `
+        -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.1') `
+        -NotBefore $notBefore `
+        -NotAfter $notAfter `
+        -FriendlyName "GHttpsIOCPSvr"
+} else {
+    $cert = New-SelfSignedCertificate `
+        -DnsName $dnsNames `
+        -CertStoreLocation 'Cert:\LocalMachine\My' `
+        -KeyAlgorithm ECDSA_nistP256 `
+        -HashAlgorithm SHA256 `
+        -KeyUsage DigitalSignature `
+        -KeyExportPolicy Exportable `
+        -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.1') `
+        -NotBefore $notBefore `
+        -NotAfter $notAfter `
+        -FriendlyName "GHttpsIOCPSvr"
+}
 
 if (-not $cert) {
     Write-Error "Failed to generate certificate. Ensure PowerShell is running as Administrator."
@@ -51,6 +159,21 @@ function Export-W3cCertPairToDir([string]$TargetOutDir, $CertObj) {
     if (-not (Test-Path $TargetOutDir)) {
         New-Item -ItemType Directory -Path $TargetOutDir -Force | Out-Null
     }
+    $prevHashHex = $null
+    if ($RotateOverlap -and (Test-Path (Join-Path $TargetOutDir "server.crt"))) {
+        Copy-Item -Path (Join-Path $TargetOutDir "server.crt") -Destination (Join-Path $TargetOutDir "server_prev.crt") -Force
+        if (Test-Path (Join-Path $TargetOutDir "server.key")) {
+            Copy-Item -Path (Join-Path $TargetOutDir "server.key") -Destination (Join-Path $TargetOutDir "server_prev.key") -Force
+        }
+        try {
+            $prevPem = [System.IO.File]::ReadAllText((Join-Path $TargetOutDir "server_prev.crt"))
+            $prevB64 = ($prevPem -replace '-----BEGIN CERTIFICATE-----', '' -replace '-----END CERTIFICATE-----', '' -replace '\s+', '')
+            if ($prevB64) {
+                $prevDer = [System.Convert]::FromBase64String($prevB64)
+                $prevHashHex = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($prevDer)).Replace('-', '').ToLowerInvariant()
+            }
+        } catch {}
+    }
     $cerOut = Join-Path $TargetOutDir "localhost.cer"
     [System.IO.File]::WriteAllBytes($cerOut, $CertObj.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
     $b64 = [System.Convert]::ToBase64String($CertObj.RawData, [System.Base64FormattingOptions]::InsertLineBreaks)
@@ -58,22 +181,40 @@ function Export-W3cCertPairToDir([string]$TargetOutDir, $CertObj) {
     [System.IO.File]::WriteAllText((Join-Path $TargetOutDir "server.crt"), $crtPem, [System.Text.Encoding]::ASCII)
 
     try {
+        $pkcs8Bytes = $null
         $ecExport = [System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($CertObj)
         if ($ecExport) {
-            $pkcs8Bytes = $null
             if ($ecExport.PSObject.Methods['ExportPkcs8PrivateKey']) {
                 $pkcs8Bytes = $ecExport.ExportPkcs8PrivateKey()
             } elseif ($ecExport -is [System.Security.Cryptography.ECDsaCng]) {
                 $pkcs8Bytes = $ecExport.Key.Export([System.Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob)
             }
-            if ($pkcs8Bytes) {
-                $k64 = [System.Convert]::ToBase64String($pkcs8Bytes, [System.Base64FormattingOptions]::InsertLineBreaks)
-                $keyPem = "-----BEGIN PRIVATE KEY-----`n$k64`n-----END PRIVATE KEY-----`n"
-                [System.IO.File]::WriteAllText((Join-Path $TargetOutDir "server.key"), $keyPem, [System.Text.Encoding]::ASCII)
+        } else {
+            $rsaExport = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($CertObj)
+            if ($rsaExport) {
+                if ($rsaExport.PSObject.Methods['ExportPkcs8PrivateKey']) {
+                    $pkcs8Bytes = $rsaExport.ExportPkcs8PrivateKey()
+                } elseif ($rsaExport -is [System.Security.Cryptography.RSACng]) {
+                    $pkcs8Bytes = $rsaExport.Key.Export([System.Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob)
+                }
             }
+        }
+        if ($pkcs8Bytes) {
+            $k64 = [System.Convert]::ToBase64String($pkcs8Bytes, [System.Base64FormattingOptions]::InsertLineBreaks)
+            $keyPem = "-----BEGIN PRIVATE KEY-----`n$k64`n-----END PRIVATE KEY-----`n"
+            [System.IO.File]::WriteAllText((Join-Path $TargetOutDir "server.key"), $keyPem, [System.Text.Encoding]::ASCII)
         }
     } catch {
         Write-Warning "OpenSSL PEM key export note: $($_.Exception.Message)"
+    }
+
+    if ($RotateOverlap) {
+        $curHashHex = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($CertObj.RawData)).Replace('-', '').ToLowerInvariant()
+        $hashArr = @($curHashHex)
+        if ($prevHashHex -and ($prevHashHex -ne $curHashHex)) {
+            $hashArr += $prevHashHex
+        }
+        [System.IO.File]::WriteAllText((Join-Path $TargetOutDir "server_hashes.json"), (ConvertTo-Json -InputObject $hashArr -Compress), [System.Text.Encoding]::ASCII)
     }
 }
 
@@ -110,7 +251,9 @@ if (-not [string]::IsNullOrWhiteSpace($ExportDir)) {
         "DEMO\08_MorseAudioServer\Win64\Debug",
         "DEMO\09_MoveServer\Win64\Debug",
         "DEMO\10_mTLSAuthServerAndClient\Win64\Debug",
-        "DEMO\11_mTLSAuthSimpleServerAndClient\Win64\Debug"
+        "DEMO\11_mTLSAuthSimpleServerAndClient\Win64\Debug",
+        "DEMO2\01_MldsaHttpsDemo\Win64\Debug",
+        "DEMO2\02_MldsaJwtDemo\Win64\Debug"
     )
     foreach ($relBin in $RelBinDirs) {
         $absBin = Join-Path $PSScriptRoot $relBin
@@ -126,9 +269,18 @@ foreach ($outTarget in ($ExportTargets | Select-Object -Unique)) {
 }
 
 try {
+    $cngUniqueName = $null
     $ecdsaKey = [System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($cert)
     if ($ecdsaKey -and $ecdsaKey.Key -and $ecdsaKey.Key.UniqueName) {
-        $keyPath = "$env:ProgramData\Microsoft\Crypto\Keys\" + $ecdsaKey.Key.UniqueName
+        $cngUniqueName = $ecdsaKey.Key.UniqueName
+    } else {
+        $rsaKeyAcl = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+        if ($rsaKeyAcl -and $rsaKeyAcl.Key -and $rsaKeyAcl.Key.UniqueName) {
+            $cngUniqueName = $rsaKeyAcl.Key.UniqueName
+        }
+    }
+    if ($cngUniqueName) {
+        $keyPath = "$env:ProgramData\Microsoft\Crypto\Keys\" + $cngUniqueName
         if (Test-Path $keyPath) {
             $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
             & icacls.exe $keyPath /remove "*S-1-1-0" /Q | Out-Null

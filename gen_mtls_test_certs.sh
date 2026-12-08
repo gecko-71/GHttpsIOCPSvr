@@ -9,17 +9,22 @@ fi
 
 OUT_DIR=""
 TLS_PROVIDER="${GHTTPS_TLS_PROVIDER:-}"
+KEY_TYPE="RSA"
 FORCE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help|/\?|-?)
-      echo "Usage: ./gen_mtls_test_certs.sh [OutputDir] [TlsProvider] [--force]"
+      echo "Usage: ./gen_mtls_test_certs.sh [OutputDir] [TlsProvider] [--key-type RSA|ECDSA|Both] [--force]"
       exit 0
       ;;
     -f|--force)
       FORCE=1
       shift
+      ;;
+    --key-type)
+      KEY_TYPE="$2"
+      shift 2
       ;;
     --output-dir)
       OUT_DIR="$2"
@@ -63,6 +68,7 @@ echo "[mTLS PKI] Using OpenSSL: $(command -v openssl)"
 
 if [ "$FORCE" -eq 1 ]; then
   rm -f test_root_ca.key test_root_ca.crt server.key server.crt server.pfx \
+        server_ecdsa.key server_ecdsa.crt \
         client_valid.key client_valid.crt client_valid.pfx \
         client_expired.key client_expired.crt \
         rogue_ca.key rogue_ca.crt client_untrusted.key client_untrusted.crt \
@@ -120,14 +126,24 @@ if [ ! -f client_expired.crt ] || [ ! -f client_expired.key ]; then
     -keyout client_expired.key \
     -out client_expired.csr \
     -subj "/CN=ExpiredClient/O=ClientOrg/C=PL" 2>/dev/null
-  openssl x509 -req \
+  if ! openssl x509 -req \
     -in client_expired.csr \
     -CA test_root_ca.crt \
     -CAkey test_root_ca.key \
     -CAcreateserial \
     -out client_expired.crt \
     -days -1 \
-    -extfile <(printf "basicConstraints = CA:FALSE\nkeyUsage = digitalSignature, keyEncipherment\nextendedKeyUsage = clientAuth\n") 2>/dev/null
+    -extfile <(printf "basicConstraints = CA:FALSE\nkeyUsage = digitalSignature, keyEncipherment\nextendedKeyUsage = clientAuth\n") 2>/dev/null; then
+    openssl x509 -req \
+      -in client_expired.csr \
+      -CA test_root_ca.crt \
+      -CAkey test_root_ca.key \
+      -CAcreateserial \
+      -out client_expired.crt \
+      -not_before 20200101000000Z \
+      -not_after 20200102000000Z \
+      -extfile <(printf "basicConstraints = CA:FALSE\nkeyUsage = digitalSignature, keyEncipherment\nextendedKeyUsage = clientAuth\n") 2>/dev/null
+  fi
 fi
 
 if [ ! -f client_untrusted.crt ] || [ ! -f client_untrusted.key ]; then
@@ -167,6 +183,34 @@ if [ ! -f client_non_whitelisted.crt ] || [ ! -f client_non_whitelisted.key ]; t
     -out client_non_whitelisted.crt \
     -days 365 \
     -extfile <(printf "basicConstraints = CA:FALSE\nkeyUsage = digitalSignature, keyEncipherment\nextendedKeyUsage = clientAuth\n") 2>/dev/null
+fi
+
+if [ "$KEY_TYPE" = "ECDSA" ] || [ "$KEY_TYPE" = "Both" ] || [ "$KEY_TYPE" = "TriCert" ]; then
+  if [ ! -f server_ecdsa.crt ] || [ ! -f server_ecdsa.key ]; then
+    openssl ecparam -name prime256v1 -genkey -noout -out server_ecdsa.key 2>/dev/null
+    openssl req -new -key server_ecdsa.key -out server_ecdsa.csr -subj "/CN=localhost/O=TestOrg/C=PL" 2>/dev/null
+    openssl x509 -req \
+      -in server_ecdsa.csr \
+      -CA test_root_ca.crt \
+      -CAkey test_root_ca.key \
+      -CAcreateserial \
+      -out server_ecdsa.crt \
+      -days 365 \
+      -extfile <(printf "basicConstraints = CA:FALSE\nkeyUsage = digitalSignature\nextendedKeyUsage = serverAuth\nsubjectAltName = DNS:localhost,IP:127.0.0.1\n") 2>/dev/null
+  fi
+fi
+
+if [ "$KEY_TYPE" = "ECDSA-P384" ] || [ "$KEY_TYPE" = "RSA3072" ] || [ "$KEY_TYPE" = "Ed25519" ] || [ "$KEY_TYPE" = "ML-DSA-44" ] || [ "$KEY_TYPE" = "ML-DSA-65" ] || [ "$KEY_TYPE" = "ML-DSA-87" ] || [ "$KEY_TYPE" = "TriCert" ]; then
+  GEN_KIND="$KEY_TYPE"
+  if [ "$KEY_TYPE" = "TriCert" ]; then
+    GEN_KIND="ML-DSA-65"
+  fi
+  SLUG=$(echo "$GEN_KIND" | tr '[:upper:]' '[:lower:]' | tr -d '-')
+  if [ -x "$BASE_DIR/bin/GSecLibTest" ]; then
+    LD_LIBRARY_PATH="$BASE_DIR/bin:${LD_LIBRARY_PATH:-}" "$BASE_DIR/bin/GSecLibTest" --gen-cert "$GEN_KIND" localhost 365 "$OUT_DIR/server_$SLUG.crt" "$OUT_DIR/server_$SLUG.key" >/dev/null
+  elif [ -x "/home/ghttps/openssl-3.5/bin/openssl" ]; then
+    LD_LIBRARY_PATH="/home/ghttps/openssl-3.5/lib:${LD_LIBRARY_PATH:-}" /home/ghttps/openssl-3.5/bin/openssl req -x509 -newkey "$GEN_KIND" -nodes -keyout "$OUT_DIR/server_$SLUG.key" -out "$OUT_DIR/server_$SLUG.crt" -days 365 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" 2>/dev/null
+  fi
 fi
 
 chmod 0600 *.key 2>/dev/null || true

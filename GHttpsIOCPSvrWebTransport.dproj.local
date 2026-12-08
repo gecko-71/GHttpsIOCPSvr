@@ -1,6 +1,10 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <BorlandProject>
 	<ProjectSortOrder AutoSort="0" SortType="0">
+    <File Path="GSecLib"/>
+    <File Path="GSecLib\GSec.Jwt.pas"/>
+    <File Path="GSecLib\GSec.OpenSsl.pas"/>
+    <File Path="GSecLib\GSec.Types.pas"/>
     <File Path="Http3DelphiV3"/>
     <File Path="Http3DelphiV3\ls-qpack"/>
     <File Path="Http3DelphiV3\ls-qpack\LsQpack.Loader.pas"/>

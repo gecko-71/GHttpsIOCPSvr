@@ -9,9 +9,9 @@ param(
 $ErrorActionPreference = 'Continue'
 
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-$SubjectPattern = '^CN=(localhost|admin|usr\d+|mallory|GHttpsIOCP-DemoRootCA|Demo[A-Za-z]*Client|GTermBox[^,]*|\d{1,3}(\.\d{1,3}){3})(,|$)'
+$SubjectPattern = '(^|,\s*)CN=(localhost|admin|usr\d+|mallory|GHttpsIOCP-DemoRootCA|Demo[A-Za-z]*Client|GTermBox[^,]*|\d{1,3}(\.\d{1,3}){3})(,|$)'
 $ExcludedFriendlyNames = @('IIS Express Development Certificate', 'ASP.NET Core HTTPS development certificate')
-$StoreNames = @('GHttpsIOCPSvr', 'My', 'Root', 'CA', 'TrustedPeople', 'ExpiredStore', 'TestExpiredStore', 'PyTestExpiredStore')
+$StoreNames = @('GHttpsIOCPSvr', 'GMcpSvr', 'My', 'Root', 'CA', 'TrustedPeople', 'ExpiredStore', 'TestExpiredStore', 'PyTestExpiredStore')
 
 function Remove-CertificateKey([System.Security.Cryptography.X509Certificates.X509Certificate2]$Cert) {
     if (-not $Cert.HasPrivateKey) { return }
@@ -103,8 +103,22 @@ if ($ShouldHandleFiles) {
         'localhost.key',
         'server.crt',
         'server.key',
+        'server.sha256',
+        'server_rsa.crt',
+        'server_rsa.key',
+        'server_mldsa.crt',
+        'server_mldsa.key',
+        'server_ecdsa.crt',
+        'server_ecdsa.key',
+        'server_prev.crt',
+        'server_prev.key',
+        'server_hashes.json',
         'mcp_server.crt',
-        'mcp_server.key'
+        'mcp_server.key',
+        'mcp_server_rsa.crt',
+        'mcp_server_rsa.key',
+        'mcp_server_mldsa.crt',
+        'mcp_server_mldsa.key'
     )
     $TargetDirs = @(
         '.',
@@ -129,7 +143,9 @@ if ($ShouldHandleFiles) {
         'DEMO\08_MorseAudioServer\Win64\Debug\certs',
         'DEMO\09_MoveServer\Win64\Debug\certs',
         'DEMO\10_mTLSAuthServerAndClient\Win64\Debug\certs',
-        'DEMO\11_mTLSAuthSimpleServerAndClient\Win64\Debug\certs'
+        'DEMO\11_mTLSAuthSimpleServerAndClient\Win64\Debug\certs',
+        'DEMO2\01_MldsaHttpsDemo\Win64\Debug\certs',
+        'DEMO2\02_MldsaJwtDemo\Win64\Debug\certs'
     )
     foreach ($relDir in $TargetDirs) {
         $dirPath = Join-Path $PSScriptRoot $relDir

@@ -126,6 +126,7 @@ cd "$WORK_DIR"
   "-o$OUT_BIN" \
   "-Fu$WORK_DIR" \
   "-Fu$WORK_DIR/src" \
+  "-Fu$WORK_DIR/GSecLib" \
   "-Fu$WORK_DIR/src/compat" \
   "-Fu$WORK_DIR/PortableIO" \
   "-Fu$WORK_DIR/Http3DelphiV3" \

@@ -47,6 +47,15 @@ uses
   {$IF DEFINED(DCC) AND DEFINED(DEBUG)}
   FASTMM5,
   {$IFEND}
+{$IFDEF FPC}
+  GSec.Types,
+  GSec.OpenSsl,
+  GSec.Jwt,
+{$ELSE}
+  GSec.Types in 'GSecLib\GSec.Types.pas',
+  GSec.OpenSsl in 'GSecLib\GSec.OpenSsl.pas',
+  GSec.Jwt in 'GSecLib\GSec.Jwt.pas',
+{$ENDIF}
   GLogger in 'src/GLogger.pas',
   {$IFDEF MSWINDOWS}
   Winapi.Windows,
@@ -303,6 +312,15 @@ var
   CaCertPath: string;
   WsOriginsParam: string;
   WtOriginsParam: string;
+  MaxHdrSizeVal: Integer;
+  JwtKeysFile: string;
+  JwtLines: TStringList;
+  JwtLineIdx: Integer;
+  JwtParts: TStringList;
+  JwtKid: string;
+  JwtAlgStr: string;
+  JwtPayloadStr: string;
+  JwtErr: string;
 begin
   SetInOutRes(0);
   if FindCmdLineSwitch('help', True) or FindCmdLineSwitch('h', True) or
@@ -406,12 +424,16 @@ begin
     Logger.Info('================================================================');
     Logger.Info('Starting server...');
 
+    MaxHdrSizeVal := StrToIntDef({$IFDEF FPC}AnsiString({$ENDIF}Trim(string(GetEnvironmentVariable('GHTTPS_MAX_HEADER_SIZE'))){$IFDEF FPC}){$ENDIF}, DEFAULT_MAX_REQUEST_HEDER_SIZE);
+    if MaxHdrSizeVal < 1024 then
+      MaxHdrSizeVal := DEFAULT_MAX_REQUEST_HEDER_SIZE;
+
     Server := TGHttpsServerIOCP.Create(HttpsPortParam, SubjectNameParam,
                                CertStoreName,
                                'Abcd1234Efgh5678Ijkl9012Mnop3456Qrst7890Uvwx1234Yz!',
                                2000,
                                1000000,
-                               DEFAULT_MAX_REQUEST_HEDER_SIZE,
+                               MaxHdrSizeVal,
                                DEFAULT_MAX_REQUEST_SIZE,
                                DEFAULT_MAX_RESPONSE_SIZE,
                                DEFAULT_CHUNK_SIZE,
@@ -422,6 +444,41 @@ begin
                                HttpPortParam,
                                HttpActionParam);
     try
+      if MaxHdrSizeVal > Server.JWTManager.MaxTokenSize then
+        Server.JWTManager.MaxTokenSize := MaxHdrSizeVal;
+      JwtKeysFile := Trim(GetEnvironmentVariable('GHTTPS_TEST_JWT_KEYS_FILE'));
+      if (JwtKeysFile <> '') and FileExists(JwtKeysFile) then
+      begin
+        JwtLines := TStringList.Create;
+        JwtParts := TStringList.Create;
+        try
+          JwtLines.LoadFromFile({$IFDEF FPC}AnsiString({$ENDIF}JwtKeysFile{$IFDEF FPC}){$ENDIF}, TEncoding.UTF8);
+          JwtParts.StrictDelimiter := True;
+          JwtParts.Delimiter := '|';
+          for JwtLineIdx := 0 to JwtLines.Count - 1 do
+          begin
+            if Trim(string(JwtLines[JwtLineIdx])) = '' then
+              Continue;
+            JwtParts.DelimitedText := JwtLines[JwtLineIdx];
+            if JwtParts.Count < 3 then
+              Continue;
+            JwtKid := Trim(string(JwtParts[0]));
+            JwtAlgStr := Trim(string(JwtParts[1]));
+            JwtPayloadStr := StringReplace(string(JwtParts[2]), '\n', sLineBreak, [rfReplaceAll]);
+            if SameText({$IFDEF FPC}AnsiString({$ENDIF}JwtAlgStr{$IFDEF FPC}){$ENDIF}, 'ES256') then
+              Server.JWTManager.AddAsymmetricKey(JwtKid, jaES256, JwtPayloadStr)
+            else if SameText({$IFDEF FPC}AnsiString({$ENDIF}JwtAlgStr{$IFDEF FPC}){$ENDIF}, 'EdDSA') then
+              Server.JWTManager.AddAsymmetricKey(JwtKid, jaEdDSA, JwtPayloadStr)
+            else if SameText({$IFDEF FPC}AnsiString({$ENDIF}JwtAlgStr{$IFDEF FPC}){$ENDIF}, 'RS256') then
+              Server.JWTManager.AddAsymmetricKey(JwtKid, jaRS256, JwtPayloadStr)
+            else if SameText({$IFDEF FPC}AnsiString({$ENDIF}JwtAlgStr{$IFDEF FPC}){$ENDIF}, 'ML-DSA-44') or SameText({$IFDEF FPC}AnsiString({$ENDIF}JwtAlgStr{$IFDEF FPC}){$ENDIF}, 'ML-DSA-65') or SameText({$IFDEF FPC}AnsiString({$ENDIF}JwtAlgStr{$IFDEF FPC}){$ENDIF}, 'ML-DSA-87') then
+              Server.JWTManager.AddMlDsaAkpJwk(JwtKid, JwtPayloadStr, JwtErr);
+          end;
+        finally
+          JwtParts.Free;
+          JwtLines.Free;
+        end;
+      end;
       Server.SetSSLShutdownOptions(True, 200);
       Server.EnableKeepAlive := KeepAliveParam;
       Server.EnableHttp3 := True;

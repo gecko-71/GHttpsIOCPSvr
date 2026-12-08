@@ -1,7 +1,73 @@
 param(
     [string]$TlsProvider = $env:GHTTPS_TLS_PROVIDER,
-    [string]$ExportDir = ""
+    [string]$ExportDir = "",
+    [ValidateSet("RSA","RSA3072","ECDSA","ECDSA-P256","ECDSA-P384","Ed25519","ML-DSA-44","ML-DSA-65","ML-DSA-87","DualCert","TriCert")][string]$KeyType = "RSA"
 )
+
+$EffectiveTlsProvider = if ([string]::IsNullOrWhiteSpace($TlsProvider)) { "tpSchannel" } else { $TlsProvider }
+
+function Invoke-GSecGenMcpCert([string]$Kind, [int]$Days, [string]$OutCrt, [string]$OutKey) {
+    $candidates = @(
+        (Join-Path $PSScriptRoot "GSecLib\tests\Win64\Debug\GSecLibTest.exe"),
+        (Join-Path $PSScriptRoot "GSecLib\tests\Win64\Release\GSecLibTest.exe"),
+        (Join-Path $PSScriptRoot "Win64\Debug\GSecLibTest.exe"),
+        (Join-Path $PSScriptRoot "Win64\Release\GSecLibTest.exe")
+    )
+    $exe = $null
+    foreach ($c in $candidates) {
+        if (Test-Path $c) {
+            $exe = $c
+            break
+        }
+    }
+    if (-not $exe) {
+        Write-Error "GSecLibTest.exe not found for KeyType=$Kind."
+        Exit 1
+    }
+    $outDir = Split-Path -Parent $OutCrt
+    if (-not (Test-Path $outDir)) {
+        New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+    }
+    $binDir = Join-Path $PSScriptRoot "bin"
+    $oldPath = $env:PATH
+    if (Test-Path $binDir) {
+        $env:PATH = "$binDir;$oldPath"
+    }
+    try {
+        & $exe --gen-cert $Kind localhost $Days $OutCrt $OutKey | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "GSecLibTest --gen-cert failed for $Kind (exit=$LASTEXITCODE)"
+            Exit $LASTEXITCODE
+        }
+    } finally {
+        $env:PATH = $oldPath
+    }
+}
+
+$IsPqcOrMulti = $KeyType -in @("ECDSA","ECDSA-P256","ECDSA-P384","RSA3072","Ed25519","ML-DSA-44","ML-DSA-65","ML-DSA-87","DualCert","TriCert")
+if ($IsPqcOrMulti) {
+    $ExportTargets = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($ExportDir)) {
+        $resolvedExport = if ([System.IO.Path]::IsPathRooted($ExportDir)) { $ExportDir } else { Join-Path $PSScriptRoot $ExportDir }
+        $ExportTargets.Add($resolvedExport)
+    } else {
+        $ExportTargets.Add((Join-Path $PSScriptRoot "certs"))
+    }
+    foreach ($t in ($ExportTargets | Select-Object -Unique)) {
+        if ($KeyType -eq "DualCert") {
+            Invoke-GSecGenMcpCert "ECDSA" 1825 (Join-Path $t "mcp_server.crt") (Join-Path $t "mcp_server.key")
+            Invoke-GSecGenMcpCert "RSA" 1825 (Join-Path $t "mcp_server_rsa.crt") (Join-Path $t "mcp_server_rsa.key")
+        } elseif ($KeyType -eq "TriCert") {
+            Invoke-GSecGenMcpCert "ECDSA" 1825 (Join-Path $t "mcp_server.crt") (Join-Path $t "mcp_server.key")
+            Invoke-GSecGenMcpCert "RSA" 1825 (Join-Path $t "mcp_server_rsa.crt") (Join-Path $t "mcp_server_rsa.key")
+            Invoke-GSecGenMcpCert "ML-DSA-65" 1825 (Join-Path $t "mcp_server_mldsa.crt") (Join-Path $t "mcp_server_mldsa.key")
+        } else {
+            Invoke-GSecGenMcpCert $KeyType 1825 (Join-Path $t "mcp_server.crt") (Join-Path $t "mcp_server.key")
+        }
+    }
+    Write-Host "Generated MCP PEM certificates ($KeyType, TLS Profile: $EffectiveTlsProvider)"
+    Exit 0
+}
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
@@ -106,15 +172,22 @@ try {
         )
         foreach ($kp in $keyPaths) {
             if (Test-Path $kp) {
-                $acl = Get-Acl $kp
-                $sidUsers = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
-                $ruleUsers = New-Object System.Security.AccessControl.FileSystemAccessRule($sidUsers, "Read", "Allow")
-                $acl.AddAccessRule($ruleUsers)
-                $sidEveryone = New-Object System.Security.Principal.SecurityIdentifier('S-1-1-0')
-                $ruleEveryone = New-Object System.Security.AccessControl.FileSystemAccessRule($sidEveryone, "Read", "Allow")
-                $acl.AddAccessRule($ruleEveryone)
-                Set-Acl $kp $acl
-                & icacls.exe $kp /grant "*S-1-1-0:(R)" | Out-Null
+                $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+                & icacls.exe $kp /remove "*S-1-1-0" "*S-1-5-32-545" /Q | Out-Null
+                & icacls.exe $kp /grant "*S-1-5-18:(R)" "*S-1-5-32-544:(R)" "*$($currentUser.Value):(R)" /Q | Out-Null
+                $acl = Get-Acl -Path $kp
+                $rulesToRemove = @($acl.Access | Where-Object { $_.IdentityReference.Value -match 'S-1-1-0|Everyone|Wszyscy|S-1-5-32-545|BUILTIN\\Users' })
+                foreach ($r in $rulesToRemove) {
+                    [void]$acl.RemoveAccessRule($r)
+                }
+                $sidSystem = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
+                $sidAdmins = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
+                $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidSystem, 'Read', 'Allow')))
+                $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidAdmins, 'Read', 'Allow')))
+                if ($currentUser) {
+                    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($currentUser, 'Read', 'Allow')))
+                }
+                Set-Acl -Path $kp -AclObject $acl
             }
         }
     }

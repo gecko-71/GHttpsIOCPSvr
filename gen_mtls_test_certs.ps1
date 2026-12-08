@@ -1,6 +1,7 @@
 param (
     [string]$OutputDir = "test_certs",
-    [string]$TlsProvider = $env:GHTTPS_TLS_PROVIDER
+    [string]$TlsProvider = $env:GHTTPS_TLS_PROVIDER,
+    [ValidateSet("RSA","RSA3072","ECDSA","ECDSA-P256","ECDSA-P384","Both","Ed25519","ML-DSA-44","ML-DSA-65","ML-DSA-87","TriCert")][string]$KeyType = "RSA"
 )
 
 if (-not [System.IO.Path]::IsPathRooted($OutputDir)) {
@@ -70,6 +71,15 @@ function Export-X509ToPemFiles(
                 $pkcs8 = $rsaKey.ExportPkcs8PrivateKey()
             } elseif ($rsaKey -is [System.Security.Cryptography.RSACng]) {
                 $pkcs8 = $rsaKey.Key.Export([System.Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob)
+            }
+        } else {
+            $ecKey = [System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($CertObj)
+            if ($ecKey) {
+                if ($ecKey.PSObject.Methods['ExportPkcs8PrivateKey']) {
+                    $pkcs8 = $ecKey.ExportPkcs8PrivateKey()
+                } elseif ($ecKey -is [System.Security.Cryptography.ECDsaCng]) {
+                    $pkcs8 = $ecKey.Key.Export([System.Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob)
+                }
             }
         }
         if ($pkcs8) {
@@ -260,11 +270,79 @@ extendedKeyUsage = clientAuth
             $tempCreated += $nwObj
             Export-X509ToPemFiles $nwObj $NwCrt $NwKey
         }
+        if ($KeyType -eq "ECDSA" -or $KeyType -eq "Both") {
+            $EcSvrCrt = Join-Path $OutputDir "server_ecdsa.crt"
+            $EcSvrKey = Join-Path $OutputDir "server_ecdsa.key"
+            if (-not (Test-Path $EcSvrCrt) -or -not (Test-Path $EcSvrKey)) {
+                $ecParams = @{
+                    Subject = "CN=localhost,O=TestOrg,C=PL"
+                    CertStoreLocation = "Cert:\CurrentUser\My"
+                    KeyExportPolicy = "Exportable"
+                    KeyAlgorithm = "ECDSA_nistP256"
+                    HashAlgorithm = "SHA256"
+                    KeyUsage = @("DigitalSignature")
+                    TextExtension = @("2.5.29.17={text}dns=localhost&ipaddress=127.0.0.1", "2.5.29.37={text}1.3.6.1.5.5.7.3.1")
+                    NotBefore = (Get-Date).AddDays(-1)
+                    NotAfter = (Get-Date).AddYears(1)
+                }
+                if ($caInStore) { $ecParams["Signer"] = $caInStore }
+                $ecTmp = New-SelfSignedCertificate @ecParams
+                $tempCreated += $ecTmp
+                Export-X509ToPemFiles $ecTmp $EcSvrCrt $EcSvrKey
+            }
+        }
     } finally {
         foreach ($tc in $tempCreated) {
             if ($null -ne $tc -and -not [string]::IsNullOrWhiteSpace($tc.Thumbprint)) {
                 Get-Item "Cert:\CurrentUser\My\$($tc.Thumbprint)" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
             }
+        }
+    }
+}
+
+if ($KeyType -eq "ECDSA" -or $KeyType -eq "Both") {
+    $EcSvrCrt = Join-Path $OutputDir "server_ecdsa.crt"
+    $EcSvrKey = Join-Path $OutputDir "server_ecdsa.key"
+    if ($OpenSslExe -and (-not (Test-Path $EcSvrCrt) -or -not (Test-Path $EcSvrKey))) {
+        $EcSvrCsr = Join-Path $OutputDir "server_ecdsa.csr"
+        & $OpenSslExe ecparam -name prime256v1 -genkey -noout -out $EcSvrKey 2>$null
+        & $OpenSslExe req -new -key $EcSvrKey -out $EcSvrCsr -subj "/CN=localhost/O=TestOrg/C=PL" 2>$null
+        & $OpenSslExe x509 -req -in $EcSvrCsr -CA $CaCrt -CAkey $CaKey -CAcreateserial -out $EcSvrCrt -days 365 -extfile $SvrExt 2>$null
+        Remove-Item -Path $EcSvrCsr -Force -ErrorAction SilentlyContinue
+    }
+}
+
+if ($KeyType -in @("RSA3072","ECDSA-P384","Ed25519","ML-DSA-44","ML-DSA-65","ML-DSA-87","TriCert")) {
+    $candidates = @(
+        (Join-Path $PSScriptRoot "GSecLib\tests\Win64\Debug\GSecLibTest.exe"),
+        (Join-Path $PSScriptRoot "GSecLib\tests\Win64\Release\GSecLibTest.exe"),
+        (Join-Path $PSScriptRoot "Win64\Debug\GSecLibTest.exe"),
+        (Join-Path $PSScriptRoot "Win64\Release\GSecLibTest.exe")
+    )
+    $exe = $null
+    foreach ($c in $candidates) {
+        if (Test-Path $c) {
+            $exe = $c
+            break
+        }
+    }
+    if ($exe) {
+        $binDir = Join-Path $PSScriptRoot "bin"
+        $oldPath = $env:PATH
+        if (Test-Path $binDir) {
+            $env:PATH = "$binDir;$oldPath"
+        }
+        try {
+            if ($KeyType -eq "TriCert") {
+                & $exe --gen-cert ECDSA localhost 365 (Join-Path $OutputDir "server_ecdsa.crt") (Join-Path $OutputDir "server_ecdsa.key") | Out-Null
+                & $exe --gen-cert RSA localhost 365 (Join-Path $OutputDir "server_rsa.crt") (Join-Path $OutputDir "server_rsa.key") | Out-Null
+                & $exe --gen-cert ML-DSA-65 localhost 365 (Join-Path $OutputDir "server_mldsa65.crt") (Join-Path $OutputDir "server_mldsa65.key") | Out-Null
+            } else {
+                $slug = $KeyType.ToLowerInvariant().Replace("-", "")
+                & $exe --gen-cert $KeyType localhost 365 (Join-Path $OutputDir "server_$slug.crt") (Join-Path $OutputDir "server_$slug.key") | Out-Null
+            }
+        } finally {
+            $env:PATH = $oldPath
         }
     }
 }

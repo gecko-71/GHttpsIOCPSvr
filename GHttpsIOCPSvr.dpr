@@ -48,6 +48,15 @@ uses
 {$IF DEFINED(DCC) AND DEFINED(DEBUG) AND DEFINED(MSWINDOWS)}
   FASTMM5,
 {$IFEND}
+{$IFDEF FPC}
+  GSec.Types,
+  GSec.OpenSsl,
+  GSec.Jwt,
+{$ELSE}
+  GSec.Types in 'GSecLib\GSec.Types.pas',
+  GSec.OpenSsl in 'GSecLib\GSec.OpenSsl.pas',
+  GSec.Jwt in 'GSecLib\GSec.Jwt.pas',
+{$ENDIF}
   GPlatformCompat in 'src\GPlatformCompat.pas',
   GLogger in 'src\GLogger.pas',
 {$IFDEF FPC}

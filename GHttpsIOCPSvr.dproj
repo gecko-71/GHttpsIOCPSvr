@@ -57,7 +57,7 @@
         <DCC_K>false</DCC_K>
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;Winapi;$(DCC_Namespace)</DCC_Namespace>
         <SanitizedProjectName>GHttpsIOCPSvr</SanitizedProjectName>
-        <DCC_UnitSearchPath>src;Http3DelphiV3;Http3DelphiV3\ls-qpack;.\FASTMM5;.\QuickLogger;.\QuickLib;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>src;GSecLib;Http3DelphiV3;Http3DelphiV3\ls-qpack;.\FASTMM5;.\QuickLogger;.\QuickLib;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <Icon_MainIcon>$(BDS)\bin\delphi_PROJECTICON.ico</Icon_MainIcon>
         <Icns_MainIcns>$(BDS)\bin\delphi_PROJECTICNS.icns</Icns_MainIcns>
         <VerInfo_Locale>1045</VerInfo_Locale>
@@ -113,6 +113,9 @@
         <DelphiCompile Include="$(MainSource)">
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
+        <DCCReference Include="GSecLib\GSec.Types.pas"/>
+        <DCCReference Include="GSecLib\GSec.OpenSsl.pas"/>
+        <DCCReference Include="GSecLib\GSec.Jwt.pas"/>
         <DCCReference Include="src\GPlatformCompat.pas"/>
         <DCCReference Include="src\GLogger.pas"/>
         <DCCReference Include="src\GWebSocket.pas"/>
