@@ -1,5 +1,7 @@
 # GHttpsServerIOCP - A Multi-Protocol HTTP, HTTPS, WebSocket, HTTP/3 & WebTransport Server in Delphi
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Q1W32C2W49)
+
 This server is built in Delphi using an asynchronous and multithreaded architecture, with full cross-platform compilation support for **Linux x86_64** via **Free Pascal Compiler (FPC 3.3.1, `-Mdelphi`)**. On Windows, the server utilizes I/O Completion Ports (IOCP) and the native Windows TLS/SSL stack (SChannel, including Windows 11 CNG ML-DSA-65 support) alongside an optional **OpenSSL 3.5** (`tpOpenSSL`) engine; on Linux, it runs natively on `epoll` and `io_uring` I/O backends with **OpenSSL 3.5** (`libssl.so.3` / `libcrypto.so.3`), `libmsquic.so.2`, `libls-qpack.so`, and RFC 6455 WebSockets, ensuring high throughput, minimal latency, and enterprise-grade classical and post-quantum security.
 
 It serves as a high-performance foundation for REST APIs, real-time WebSocket communication, next-generation HTTP/3 services, ultra-low-latency WebTransport applications, and post-quantum (FIPS 204 ML-DSA / FIPS 203 ML-KEM) TLS 1.3 and JWT deployments across both Windows and Linux (including WSL2 and Docker environments).
@@ -632,6 +634,14 @@ Measured on Windows 11
 | **#4** | <nobr>`traefik`</nobr> | ok | 8117.4 | 2.0 | 5.0 | 8.0 | 0.0% | 137.7 |
 | **#5** | <nobr>`kestrel`</nobr> | ok | 7523.92 | 2.0 | 6.0 | 9.0 | 0.0% | 93.84 |
 | **#6** | <nobr>`aioquic_wt`</nobr> | ok | 1239.57 | 16.0 | 20.0 | 24.0 | 0.0% | 44.99 |
+
+---
+
+## Support the Project
+
+`GHttpsServerIOCP` is free and open-source under the MIT License. If this project saves you time or helps with your work and you'd like to support further development, updates, and post-quantum security features, feel free to buy me a coffee on Ko-fi:
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Q1W32C2W49)
 
 ---
 
